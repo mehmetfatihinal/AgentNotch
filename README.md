@@ -43,8 +43,9 @@
 - **Configurable Right Ear:** Display 5-hour remaining %, weekly remaining %, reset countdown, or hide completely.
 - **Burn Rate Sparkline:** Tracks local quota history (`QuotaHistoryStore`) and estimates hourly burn rate & time-to-empty with automatic reset-window segmentation.
 
-### Live Turn Activity & Notch-Fused Token Peek
-- **Left Ear Activity Indicator:** Displays a custom animated 3-dot thinking indicator while an agent reasons or runs tools, switches to an emerald checkmark upon completion, and pulses an amber shield when waiting for approval.
+### Live Turn Activity, Question Alerts & Notch-Fused Token Peek
+- **Left Ear Activity Indicator:** Displays a custom animated 3-dot thinking indicator while an agent reasons or runs tools, switches to an emerald checkmark upon completion, pulses an amber shield when waiting for approval, and pulses an indigo `?` speech bubble whenever an agent asks you a question.
+- **Agent Question Banner (`ask_question` / `AskUserQuestion` / Trailing `?`):** Immediately stops showing the "working" dots when an agent asks a question, pops an actionable **"\<Agent\> soru soruyor"** Liquid Glass banner with the question preview and a one-click **Yanıtla** jump-to-terminal button, and fires a macOS notification + chime so you never sit waiting while the agent waits for you.
 - **Zero-Gap Token Peek Tongue:** Slides smoothly out from underneath the notch when a turn completes, showing per-turn token burn (`🔥`) and elapsed duration (`⏱`) parsed from CLI transcripts.
 
 ### Interactive Notch Tool Approval (`PreToolUse`)
@@ -85,7 +86,7 @@
 git clone https://github.com/mehmetfatihinal/AgentNotch.git
 cd AgentNotch
 
-# 1. Run the 20-test verification suite (no Xcode required)
+# 1. Run the 21-test verification suite (no Xcode required)
 swift run AgentNotchSelfTests
 
 # 2. Build and ad-hoc sign the .app bundle (also generates AppIcon.icns)
@@ -142,7 +143,7 @@ AgentNotch/
 │   │   └── Utilities/               # NotchGeometry, AlertEvaluator, DevServerScanner, TurkishFormatters
 │   ├── AgentNotch/
 │   │   ├── AgentNotchMain.swift     # Entry point, CLI flags & AppDelegate lifecycle
-│   │   ├── Views/                   # NotchRootView, ApprovalBannerView, SessionsSectionView, SettingsView, etc.
+│   │   ├── Views/                   # NotchRootView, ApprovalBannerView, QuestionBannerView, SessionsSectionView, SettingsView, etc.
 │   │   ├── Window/                  # NotchPanel, NotchWindowController, MenuBarController
 │   │   ├── System/                  # GlobalHotkeyManager, NotificationManager, LaunchAtLoginManager
 │   │   └── Theme/                   # AgentTheme & NotchShellShape
@@ -169,7 +170,7 @@ AgentNotch/
 ### Öne Çıkan Özellikler
 - **Liquid Glass Çentik Arayüzü:** Kapalıyken MacBook çentiğiyle birebir siyah bütünleşen kulaklar; üzerine gelindiğinde veya `⌥⇧A` kısayoluyla 120fps yay animasyonuyla saydam Liquid Glass panele açılır.
 - **Çoklu Ajan Kota Takibi:** **Antigravity / Gemini** (canlı `agy usage --json` 5 saatlik & haftalık kotalar), **Claude Code** (resmi `statusLine` + hook köprüsü) ve **OpenAI Codex** kotalarını anlık izler.
-- **Canlı Düşünme & Token Dili (Peek):** Ajan düşünürken sol kulakta 3 nokta animasyonu, cevap bittiğinde yeşil tik ve çentik altından çıkan kompakt `🔥 token · ⏱ süre` dili gösterir.
+- **Canlı Düşünme, Soru Uyarısı & Token Dili (Peek):** Ajan düşünürken sol kulakta 3 nokta animasyonu, soru sorduğunda (`ask_question` / `AskUserQuestion` veya metin içi soru) çalışma animasyonunu bırakıp mor `?` simgesi + çentik altında **"Antigravity soru soruyor"** kartı + **Yanıtla** kısayolu + sesli bildirim gösterir; cevap bittiğinde yeşil tik ve `🔥 token · ⏱ süre` dili açılır.
 - **Notch İzin Onayı (`PreToolUse`):** Ajanın çalıştırmak istediği terminal komutlarını (ve isteğe bağlı dosya düzenleme / tarayıcı araçlarını) terminale geçmeden doğrudan çentikten **İzin Ver**, **Oturum**, **Terminal** veya **Reddet** düğmeleriyle yönetir. Uygulama kapalıysa veya 90 sn içinde yanıt verilmezse *fail-open* çalışır, terminal asla takılmaz.
 - **Çoklu Oturum Takibi:** Aynı anda birden fazla terminalde çalışan ajan oturumlarını proje adı, aktif araç, canlı kronometre ve son tur token bilgisiyle listeler; birden fazla oturum aktifken sol kulakta sayı rozeti gösterir.
 - **Ayarlar Stüdyosu & Ek Modüller:** Cam koyuluğu, köşe yuvarlaklıkları, kenar parıltısı, hover gecikmeleri, bildirim eşikleri ve sesleri canlı özelleştirilebilir; ayrıca kota tüketim hızı grafiği (Sparkline) ve yerel Dev Sunucuları sekmesi içerir.

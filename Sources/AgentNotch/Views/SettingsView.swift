@@ -426,6 +426,9 @@ struct SettingsView: View {
                 Toggle("Cevap tamamlandı bildirimi", isOn: $coordinator.preferences.notifyTurnCompleted)
                     .font(.system(size: 11.5))
 
+                Toggle("Ajan soru sorduğunda bildir & notch'ta göster", isOn: $coordinator.preferences.notifyAgentQuestions)
+                    .font(.system(size: 11.5))
+
                 Toggle("Sadece arka plandayken bildir", isOn: $coordinator.preferences.notifyOnlyInBackground)
                     .font(.system(size: 11.5))
 

@@ -163,24 +163,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let prefs = coordinator?.preferences, prefs.completionSound != .none {
                 notificationManager?.playSound(.pop, volume: prefs.soundVolume)
             }
-            windowController?.syncForApprovalChange()
+            windowController?.syncForBannerChange()
         }
         coordinator.onPendingApprovalsChanged = { [weak windowController, weak menuBarController] in
-            windowController?.syncForApprovalChange()
+            windowController?.syncForBannerChange()
+            menuBarController?.syncVisibilityAndTitle()
+        }
+        coordinator.onActiveQuestionChanged = { [weak windowController, weak menuBarController] in
+            windowController?.syncForBannerChange()
             menuBarController?.syncVisibilityAndTitle()
         }
         coordinator.onAlertEvent = { [weak notificationManager, weak coordinator, weak windowController] event in
             guard let coordinator else { return }
-            if case .turnCompleted(let tokens, let duration) = event.kind {
+            switch event.kind {
+            case .turnCompleted(let tokens, let duration):
                 if coordinator.preferences.showCompletionPeek {
                     windowController?.showCompletionPeek(agent: event.agent, tokens: tokens, durationSeconds: duration)
                 }
                 if coordinator.preferences.notifyTurnCompleted {
                     notificationManager?.handle(event: event, preferences: coordinator.preferences)
                 }
-                return
+            case .questionAsked:
+                if coordinator.preferences.notifyAgentQuestions {
+                    notificationManager?.handle(event: event, preferences: coordinator.preferences)
+                }
+            default:
+                notificationManager?.handle(event: event, preferences: coordinator.preferences)
             }
-            notificationManager?.handle(event: event, preferences: coordinator.preferences)
         }
         hotkeyManager.apply(preset: coordinator.preferences.hotkeyPreset)
 

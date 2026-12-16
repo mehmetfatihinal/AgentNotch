@@ -65,6 +65,7 @@ public struct HookBridgeManager: Sendable {
     import fcntl
     import json
     import os
+    import re
     import socket
     import sys
     import tempfile
@@ -76,6 +77,14 @@ public struct HookBridgeManager: Sendable {
     SESSIONS_FILE = CACHE_DIR / "sessions.json"
     SESSIONS_LOCK = CACHE_DIR / ".sessions.lock"
     APPROVAL_CONFIG = CACHE_DIR / "approval-config.json"
+    QUESTION_TOOLS = {
+        "ask_question",
+        "askuserquestion",
+        "ask_user_question",
+        "ask_user",
+        "request_user_input",
+        "elicitation",
+    }
 
 
     def atomic_write(path: Path, payload: dict) -> None:
@@ -154,6 +163,63 @@ public struct HookBridgeManager: Sendable {
             return []
 
 
+    def extract_trailing_question(text: str):
+        if not isinstance(text, str) or "?" not in text:
+            return None
+        stripped = re.sub(r"```[\\s\\S]*?```", " ", text)
+        lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+        if not lines:
+            return None
+        last_line = lines[-1].strip(" -*•>`\\"_")
+        if not last_line.endswith("?") or len(last_line) < 6:
+            return None
+        # Keep only the final question sentence
+        parts = re.split(r"(?<=[.!])\\s+", last_line)
+        candidate = parts[-1].strip() if parts else last_line
+        candidate = " ".join(candidate.split())
+        if len(candidate) < 6 or not candidate.endswith("?"):
+            return None
+        return candidate[:160]
+
+
+    def extract_question_details(data: dict) -> tuple:
+        args = None
+        tc = data.get("toolCall")
+        if isinstance(tc, dict) and isinstance(tc.get("args"), dict):
+            args = tc["args"]
+        elif isinstance(data.get("tool_input"), dict):
+            args = data["tool_input"]
+        if not isinstance(args, dict):
+            msg = data.get("message")
+            if isinstance(msg, str) and msg.strip():
+                return " ".join(msg.strip().split())[:160], 1
+            return None, 1
+
+        q_raw = args.get("questions")
+        if isinstance(q_raw, str):
+            try:
+                q_raw = json.loads(q_raw)
+            except Exception:
+                q_raw = None
+        if isinstance(q_raw, list) and q_raw:
+            count = len(q_raw)
+            first = q_raw[0]
+            if isinstance(first, dict):
+                for key in ("question", "text", "prompt", "header", "title"):
+                    val = first.get(key)
+                    if isinstance(val, str) and val.strip():
+                        return " ".join(val.strip().split())[:160], count
+            elif isinstance(first, str) and first.strip():
+                return " ".join(first.strip().split())[:160], count
+            return None, count
+
+        for key in ("question", "prompt", "Prompt", "message", "Message", "title"):
+            val = args.get(key)
+            if isinstance(val, str) and val.strip():
+                return " ".join(val.strip().split())[:160], 1
+        return None, 1
+
+
     def compute_antigravity_turn_tokens(transcript_path: str) -> dict:
         if not transcript_path:
             return {}
@@ -165,6 +231,7 @@ public struct HookBridgeManager: Sendable {
         out = 0
         cache = 0
         found = False
+        trailing_q = None
         for line in reversed(lines):
             try:
                 obj = json.loads(line)
@@ -174,6 +241,10 @@ public struct HookBridgeManager: Sendable {
             if step_type == "USER_INPUT":
                 break
             if step_type == "PLANNER_RESPONSE":
+                if not found:
+                    content = obj.get("content")
+                    if isinstance(content, str) and content.strip():
+                        trailing_q = extract_trailing_question(content)
                 i_tok = obj.get("input_tokens") or 0
                 o_tok = obj.get("output_tokens") or 0
                 c_tok = obj.get("cache_read_tokens") or 0
@@ -186,12 +257,15 @@ public struct HookBridgeManager: Sendable {
                 found = True
         if not found:
             return {}
-        return {
+        res = {
             "turnTokens": inp + out,
             "turnInputTokens": inp,
             "turnOutputTokens": out,
             "turnCacheReadTokens": cache,
         }
+        if trailing_q:
+            res["question"] = trailing_q
+        return res
 
 
     def compute_claude_turn_tokens(transcript_path: str) -> dict:
@@ -205,6 +279,7 @@ public struct HookBridgeManager: Sendable {
         out = 0
         cache = 0
         found = False
+        trailing_q = None
         for line in reversed(lines):
             try:
                 obj = json.loads(line)
@@ -220,6 +295,13 @@ public struct HookBridgeManager: Sendable {
                     break
             msg = obj.get("message")
             if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+                if not found:
+                    c_blocks = msg.get("content")
+                    if isinstance(c_blocks, list):
+                        texts = [b.get("text", "") for b in c_blocks if isinstance(b, dict) and b.get("type") == "text"]
+                        trailing_q = extract_trailing_question("\\n".join(texts))
+                    elif isinstance(c_blocks, str):
+                        trailing_q = extract_trailing_question(c_blocks)
                 u = msg["usage"]
                 i_tok = int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0)
                 o_tok = int(u.get("output_tokens") or 0)
@@ -230,12 +312,15 @@ public struct HookBridgeManager: Sendable {
                 found = True
         if not found:
             return {}
-        return {
+        res = {
             "turnTokens": inp + out,
             "turnInputTokens": inp,
             "turnOutputTokens": out,
             "turnCacheReadTokens": cache,
         }
+        if trailing_q:
+            res["question"] = trailing_q
+        return res
 
 
     def extract_session_meta(data: dict) -> tuple:
@@ -267,6 +352,7 @@ public struct HookBridgeManager: Sendable {
         tool_str,
         now: float,
         extra_stats: dict = None,
+        question_text = None,
     ) -> tuple:
         key = f"{agent}:{session_id}"
         resolved_project = project_name or "~"
@@ -288,7 +374,7 @@ public struct HookBridgeManager: Sendable {
                     resolved_model = model_str or prev_sess.get("model")
 
                     prev_phase = prev_sess.get("phase")
-                    prev_running = prev_phase in ("thinking", "usingTool", "waitingApproval")
+                    prev_running = prev_phase in ("thinking", "usingTool", "waitingApproval", "askingQuestion")
                     prev_started = prev_sess.get("turnStartedAt")
                     is_running = phase in ("thinking", "usingTool", "waitingApproval")
 
@@ -297,6 +383,8 @@ public struct HookBridgeManager: Sendable {
                             sess_turn_started = prev_started
                         else:
                             sess_turn_started = now
+                    elif phase == "askingQuestion":
+                        sess_turn_started = prev_started if isinstance(prev_started, (int, float)) else now
                     else:
                         sess_turn_started = None
 
@@ -311,6 +399,10 @@ public struct HookBridgeManager: Sendable {
                         if 0 <= (now - prev_started) < 1800:
                             last_dur = max(1, int(round(now - prev_started)))
 
+                    resolved_q = question_text
+                    if resolved_q is None and extra_stats and isinstance(extra_stats.get("question"), str):
+                        resolved_q = extra_stats["question"]
+
                     sessions[key] = {
                         "id": key,
                         "agent": agent,
@@ -320,6 +412,7 @@ public struct HookBridgeManager: Sendable {
                         "model": resolved_model,
                         "phase": phase,
                         "toolName": tool_str if phase in ("usingTool", "waitingApproval") else None,
+                        "question": resolved_q if phase in ("askingQuestion", "completed") else None,
                         "turnStartedAt": sess_turn_started,
                         "lastTurnTokens": last_tokens,
                         "lastTurnDurationSeconds": last_dur,
@@ -510,7 +603,24 @@ public struct HookBridgeManager: Sendable {
             tool = tool.get("name")
         tool_str = str(tool).strip() if tool else None
 
-        if event == "PreToolUse":
+        question_text = None
+        question_count = None
+        if event == "PreToolUse" and tool_str and tool_str.lower() in QUESTION_TOOLS:
+            phase = "askingQuestion"
+            running = False
+            question_text, question_count = extract_question_details(data)
+        elif event == "Notification":
+            ntype = str(data.get("notification_type") or "").lower()
+            msg = str(data.get("message") or "").strip()
+            if ntype in ("elicitation_dialog", "idle_prompt") or "?" in msg:
+                phase = "askingQuestion"
+                running = False
+                question_text = " ".join(msg.split())[:160] if msg else None
+                question_count = 1
+            else:
+                sys.stdout.write("{}\\n")
+                return
+        elif event == "PreToolUse":
             phase = "usingTool"
             running = True
         elif event in ("PreInvocation", "PostToolUse", "PostInvocation", "UserPromptSubmit"):
@@ -524,9 +634,9 @@ public struct HookBridgeManager: Sendable {
             running = False
 
         # Track start timestamp of the current active turn
-        prev_running = bool(prev.get("running"))
+        prev_running = bool(prev.get("running")) or prev.get("phase") == "askingQuestion"
         prev_started = prev.get("turnStartedAt")
-        if running:
+        if running or phase == "askingQuestion":
             if prev_running and isinstance(prev_started, (int, float)) and (now - prev_started) < 1800:
                 turn_started = prev_started
             else:
@@ -534,8 +644,8 @@ public struct HookBridgeManager: Sendable {
         else:
             turn_started = prev_started if isinstance(prev_started, (int, float)) else None
 
-        # Notch interactive tool approval on PreToolUse (strictly fail-open)
-        if event == "PreToolUse" and tool_str:
+        # Notch interactive tool approval on PreToolUse (never intercept interactive question tools)
+        if event == "PreToolUse" and tool_str and phase != "askingQuestion":
             sock_path = load_active_approval_config(tool_str)
             if sock_path:
                 summary = extract_tool_summary(tool_str, data)
@@ -590,6 +700,10 @@ public struct HookBridgeManager: Sendable {
         }
         if turn_started is not None:
             payload["turnStartedAt"] = turn_started
+        if question_text:
+            payload["question"] = question_text
+        if question_count is not None:
+            payload["questionCount"] = question_count
 
         extra_stats = {}
         if event == "Stop":
@@ -604,7 +718,7 @@ public struct HookBridgeManager: Sendable {
                 extra_stats.update(stats)
 
         _, sess_prev_started = update_session_registry(
-            agent, session_id, cwd, project_name, model_str, phase, tool_str, now, extra_stats if extra_stats else None
+            agent, session_id, cwd, project_name, model_str, phase, tool_str, now, extra_stats if extra_stats else None, question_text
         )
 
         if event == "Stop":
@@ -702,6 +816,7 @@ public struct HookBridgeManager: Sendable {
             ("UserPromptSubmit", "*"),
             ("PreToolUse", "*"),
             ("PostToolUse", "*"),
+            ("Notification", "*"),
             ("Stop", "*")
         ]
 
@@ -837,9 +952,15 @@ public struct HookBridgeManager: Sendable {
         // Determine canonical phase with staleness expiration:
         // - thinking / usingTool stay active up to 300s (supports long reasoning turns)
         // - completed (green checkmark) stays highlighted for `completedHoldSeconds` then settles cleanly to idle
+        let questionRaw = (json["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanQuestion = (questionRaw?.isEmpty == false) ? questionRaw : nil
+        let questionCount = (json["questionCount"] as? Int) ?? (json["questionCount"] as? Double).map(Int.init)
+
         let inferredPhase: ActivityPhase
         if rawPhase == "waitingApproval" {
             inferredPhase = (age >= -5 && age <= 120) ? .waitingApproval : .idle
+        } else if rawPhase == "askingQuestion" {
+            inferredPhase = (age >= -5 && age <= 1800) ? .askingQuestion : .idle
         } else if rawPhase == "usingTool" || event == "PreToolUse" {
             inferredPhase = (age >= -5 && age <= 300) ? .usingTool : .idle
         } else if rawPhase == "thinking" || event == "PreInvocation" || event == "PostToolUse" || event == "PostInvocation" || event == "UserPromptSubmit" {
@@ -865,6 +986,12 @@ public struct HookBridgeManager: Sendable {
             } else {
                 label = "Onay bekliyor"
             }
+        case .askingQuestion:
+            if let cleanQuestion {
+                label = "Soru soruyor · \(cleanQuestion)"
+            } else {
+                label = "Soru soruyor"
+            }
         case .thinking:
             label = "Düşünüyor..."
         case .usingTool:
@@ -874,14 +1001,18 @@ public struct HookBridgeManager: Sendable {
                 label = "Düşünüyor..."
             }
         case .completed:
-            var parts: [String] = []
-            if let turnTokens, turnTokens > 0 {
-                parts.append(TurkishFormatters.formatTokenCount(turnTokens))
+            if let cleanQuestion {
+                label = "Soru soruyor · \(cleanQuestion)"
+            } else {
+                var parts: [String] = []
+                if let turnTokens, turnTokens > 0 {
+                    parts.append(TurkishFormatters.formatTokenCount(turnTokens))
+                }
+                if let turnDuration, turnDuration > 0 {
+                    parts.append("\(turnDuration)s")
+                }
+                label = parts.isEmpty ? "Tamamlandı" : parts.joined(separator: " · ")
             }
-            if let turnDuration, turnDuration > 0 {
-                parts.append("\(turnDuration)s")
-            }
-            label = parts.isEmpty ? "Tamamlandı" : parts.joined(separator: " · ")
         case .idle:
             if let turnTokens, turnTokens > 0 {
                 label = "\(TurkishFormatters.formatTokenCount(turnTokens)) (\(TurkishFormatters.formatRelativeUpdate(from: ts, now: now)))"
@@ -895,6 +1026,8 @@ public struct HookBridgeManager: Sendable {
             isRunning: isRunning,
             label: label,
             toolName: cleanTool,
+            questionText: (inferredPhase == .askingQuestion || inferredPhase == .completed) ? cleanQuestion : nil,
+            questionCount: (inferredPhase == .askingQuestion) ? questionCount : nil,
             lastTurnTokens: turnTokens,
             lastTurnInputTokens: turnInput,
             lastTurnOutputTokens: turnOutput,
@@ -940,6 +1073,8 @@ public struct HookBridgeManager: Sendable {
             switch rawPhase {
             case "waitingApproval":
                 phase = age <= 120 ? .waitingApproval : .idle
+            case "askingQuestion":
+                phase = age <= 1800 ? .askingQuestion : .idle
             case "usingTool":
                 phase = age <= 300 ? .usingTool : .idle
             case "thinking":
@@ -958,6 +1093,9 @@ public struct HookBridgeManager: Sendable {
             let toolName = (phase == .usingTool || phase == .waitingApproval)
                 ? (obj["toolName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 : nil
+            let questionText = (phase == .askingQuestion || phase == .completed)
+                ? (obj["question"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                : nil
             let turnStartedEpoch = (obj["turnStartedAt"] as? Double) ?? (obj["turnStartedAt"] as? Int).map(Double.init)
             let turnStartedAt = (phase == .thinking || phase == .usingTool || phase == .waitingApproval)
                 ? turnStartedEpoch.map { Date(timeIntervalSince1970: $0) }
@@ -974,6 +1112,7 @@ public struct HookBridgeManager: Sendable {
                 model: model,
                 phase: phase,
                 toolName: toolName,
+                questionText: questionText,
                 turnStartedAt: turnStartedAt,
                 lastTurnTokens: lastTokens,
                 lastTurnDurationSeconds: lastDuration,
@@ -983,7 +1122,8 @@ public struct HookBridgeManager: Sendable {
 
         func priority(_ p: ActivityPhase) -> Int {
             switch p {
-            case .waitingApproval: return 4
+            case .waitingApproval: return 5
+            case .askingQuestion: return 4
             case .usingTool: return 3
             case .thinking: return 2
             case .completed: return 1

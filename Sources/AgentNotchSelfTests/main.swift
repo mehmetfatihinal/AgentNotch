@@ -763,11 +763,65 @@ func runAllTests() throws {
         try assertTrue(!FileManager.default.fileExists(atPath: server.socketURL.path), "approval.sock should be unlinked on shutdown")
         print("PASS: ApprovalServer Unix socket round-trip, auto-allow & fail-open shutdown")
     }
+
+    // 21. Agent askingQuestion phase, session priority & AlertEvaluator questionAsked alerts
+    do {
+        let now = Date(timeIntervalSince1970: 1_797_470_000)
+        let ts = Int(now.timeIntervalSince1970)
+
+        let askJSON = #"{"event":"PreToolUse","phase":"askingQuestion","tool":"ask_question","question":"GitHub deposu herkese açık mı olsun?","questionCount":2,"running":false,"timestamp":\#(ts)}"#.data(using: .utf8)!
+        // Must remain active even after 10 minutes waiting for user input
+        let parsedAsk = HookBridgeManager.parseActivityJSON(data: askJSON, now: now.addingTimeInterval(600))
+        try assertEqual(parsedAsk?.phase, .askingQuestion)
+        try assertEqual(parsedAsk?.isRunning, false)
+        try assertEqual(parsedAsk?.questionText, "GitHub deposu herkese açık mı olsun?")
+        try assertEqual(parsedAsk?.questionCount, 2)
+        try assertEqual(parsedAsk?.label, "Soru soruyor · GitHub deposu herkese açık mı olsun?")
+
+        // Expires cleanly after 30 minutes
+        let expiredAsk = HookBridgeManager.parseActivityJSON(data: askJSON, now: now.addingTimeInterval(1900))
+        try assertEqual(expiredAsk?.phase, .idle)
+
+        // Session ordering: askingQuestion outranks thinking
+        let sessJSON = """
+        {
+          "antigravity:a": {"id":"antigravity:a","agent":"antigravity","sessionId":"a","projectName":"ProjA","phase":"thinking","updatedAt":\(ts)},
+          "antigravity:b": {"id":"antigravity:b","agent":"antigravity","sessionId":"b","projectName":"ProjB","phase":"askingQuestion","question":"Devam edeyim mi?","updatedAt":\(ts - 5)}
+        }
+        """.data(using: .utf8)!
+        let parsedSessions = HookBridgeManager.parseSessionsJSON(data: sessJSON, now: now)
+        try assertEqual(parsedSessions.count, 2)
+        try assertEqual(parsedSessions[0].id, "antigravity:b")
+        try assertEqual(parsedSessions[0].phase, .askingQuestion)
+        try assertEqual(parsedSessions[0].questionText, "Devam edeyim mi?")
+
+        // AlertEvaluator emits questionAsked once & deduplicates
+        var eval = AlertEvaluator(startupDate: now.addingTimeInterval(-10))
+        let qEvent = eval.evaluateActivity(for: .gemini, activity: parsedAsk, enabled: true, notifyQuestions: true)
+        try assertEqual(qEvent?.title, "Antigravity Soru Soruyor")
+        try assertEqual(qEvent?.kind, .questionAsked(question: "GitHub deposu herkese açık mı olsun?", questionCount: 2))
+        try assertTrue(eval.evaluateActivity(for: .gemini, activity: parsedAsk, enabled: true, notifyQuestions: true) == nil, "Duplicate question alert deduplicated")
+
+        // End-of-turn plain-text question on Stop
+        let stopWithQ = LiveActivity(
+            phase: .completed,
+            isRunning: false,
+            label: "Soru soruyor · Devam edelim mi?",
+            questionText: "Devam edelim mi?",
+            lastTurnTokens: 1200,
+            lastTurnDurationSeconds: 8,
+            updatedAt: now.addingTimeInterval(30)
+        )
+        let stopQEvent = eval.evaluateActivity(for: .gemini, activity: stopWithQ, enabled: true, notifyQuestions: true)
+        try assertEqual(stopQEvent?.title, "Antigravity Soru Soruyor")
+        try assertEqual(stopQEvent?.kind, .questionAsked(question: "Devam edelim mi?", questionCount: 1))
+        print("PASS: Agent askingQuestion phase, session priority & question alerts")
+    }
 }
 
 do {
     try runAllTests()
-    print("ALL 20 TESTS PASSED")
+    print("ALL 21 TESTS PASSED")
 } catch {
     fputs("TEST FAILED: \(error)\n", stderr)
     exit(1)

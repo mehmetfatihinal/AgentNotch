@@ -116,6 +116,7 @@ public enum ActivityPhase: String, Codable, Sendable, Equatable {
     case thinking
     case usingTool
     case waitingApproval
+    case askingQuestion
     case completed
 }
 
@@ -129,6 +130,7 @@ public struct AgentSessionInfo: Codable, Sendable, Equatable, Identifiable {
     public let model: String?
     public let phase: ActivityPhase
     public let toolName: String?
+    public let questionText: String?
     public let turnStartedAt: Date?
     public let lastTurnTokens: Int?
     public let lastTurnDurationSeconds: Int?
@@ -143,6 +145,7 @@ public struct AgentSessionInfo: Codable, Sendable, Equatable, Identifiable {
         model: String? = nil,
         phase: ActivityPhase,
         toolName: String? = nil,
+        questionText: String? = nil,
         turnStartedAt: Date? = nil,
         lastTurnTokens: Int? = nil,
         lastTurnDurationSeconds: Int? = nil,
@@ -156,6 +159,7 @@ public struct AgentSessionInfo: Codable, Sendable, Equatable, Identifiable {
         self.model = model
         self.phase = phase
         self.toolName = toolName
+        self.questionText = questionText
         self.turnStartedAt = turnStartedAt
         self.lastTurnTokens = lastTurnTokens
         self.lastTurnDurationSeconds = lastTurnDurationSeconds
@@ -164,6 +168,10 @@ public struct AgentSessionInfo: Codable, Sendable, Equatable, Identifiable {
 
     public var isRunning: Bool {
         phase == .thinking || phase == .usingTool || phase == .waitingApproval
+    }
+
+    public var needsUserAttention: Bool {
+        phase == .waitingApproval || phase == .askingQuestion
     }
 }
 
@@ -209,6 +217,8 @@ public struct LiveActivity: Codable, Sendable, Equatable {
     public let isRunning: Bool
     public let label: String
     public let toolName: String?
+    public let questionText: String?
+    public let questionCount: Int?
     public let contextUsedPercent: Double?
     public let costUSD: Double?
     public let lastTurnTokens: Int?
@@ -223,6 +233,8 @@ public struct LiveActivity: Codable, Sendable, Equatable {
         isRunning: Bool,
         label: String,
         toolName: String? = nil,
+        questionText: String? = nil,
+        questionCount: Int? = nil,
         contextUsedPercent: Double? = nil,
         costUSD: Double? = nil,
         lastTurnTokens: Int? = nil,
@@ -236,6 +248,8 @@ public struct LiveActivity: Codable, Sendable, Equatable {
         self.isRunning = isRunning
         self.label = label
         self.toolName = toolName
+        self.questionText = questionText
+        self.questionCount = questionCount
         self.contextUsedPercent = contextUsedPercent
         self.costUSD = costUSD
         self.lastTurnTokens = lastTurnTokens
@@ -560,6 +574,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
     // Notifications & Sound
     public var notifyQuotaAlerts: Bool
     public var notifyTurnCompleted: Bool
+    public var notifyAgentQuestions: Bool
     public var notifyOnlyInBackground: Bool
     public var showCompletionPeek: Bool
     public var completionSound: NotificationSoundPreset
@@ -605,6 +620,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         hotkeyPreset: GlobalHotkeyPreset = .optionShiftA,
         notifyQuotaAlerts: Bool = true,
         notifyTurnCompleted: Bool = true,
+        notifyAgentQuestions: Bool = true,
         notifyOnlyInBackground: Bool = false,
         showCompletionPeek: Bool = true,
         completionSound: NotificationSoundPreset = .glass,
@@ -643,6 +659,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         self.hotkeyPreset = hotkeyPreset
         self.notifyQuotaAlerts = notifyQuotaAlerts
         self.notifyTurnCompleted = notifyTurnCompleted
+        self.notifyAgentQuestions = notifyAgentQuestions
         self.notifyOnlyInBackground = notifyOnlyInBackground
         self.showCompletionPeek = showCompletionPeek
         self.completionSound = completionSound
@@ -694,7 +711,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case refreshIntervalSeconds, hoverToExpand, showMenuBarIcon, claudeKeychainEnabled
         case enabledAgents, rightEarMode, hotkeyPreset
-        case notifyQuotaAlerts, notifyTurnCompleted, notifyOnlyInBackground, showCompletionPeek
+        case notifyQuotaAlerts, notifyTurnCompleted, notifyAgentQuestions, notifyOnlyInBackground, showCompletionPeek
         case completionSound, soundVolume, quotaWarningThreshold, quotaCriticalThreshold, minTurnDurationForAlertSeconds
         case glassDarkness, topShoulderRadius, bottomCornerRadius, rimGlowOpacity, hudWidthPreset
         case thinkingDotTheme, thinkingDotSpeed, thinkingDotScale
@@ -717,6 +734,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
             hotkeyPreset: try c.decodeIfPresent(GlobalHotkeyPreset.self, forKey: .hotkeyPreset) ?? .optionShiftA,
             notifyQuotaAlerts: try c.decodeIfPresent(Bool.self, forKey: .notifyQuotaAlerts) ?? true,
             notifyTurnCompleted: try c.decodeIfPresent(Bool.self, forKey: .notifyTurnCompleted) ?? true,
+            notifyAgentQuestions: try c.decodeIfPresent(Bool.self, forKey: .notifyAgentQuestions) ?? true,
             notifyOnlyInBackground: try c.decodeIfPresent(Bool.self, forKey: .notifyOnlyInBackground) ?? false,
             showCompletionPeek: try c.decodeIfPresent(Bool.self, forKey: .showCompletionPeek) ?? true,
             completionSound: try c.decodeIfPresent(NotificationSoundPreset.self, forKey: .completionSound) ?? .glass,

@@ -53,15 +53,28 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func handle(event: AgentAlertEvent, preferences: AppPreferences) {
-        // If user opted into background-only alerts, skip turn completion when their client app is already focused
-        if preferences.notifyOnlyInBackground, case .turnCompleted = event.kind {
+        // If user opted into background-only alerts, skip turn completion & question alerts when client app is already focused
+        let isBackgroundFilterable: Bool
+        switch event.kind {
+        case .turnCompleted, .questionAsked:
+            isBackgroundFilterable = true
+        default:
+            isBackgroundFilterable = false
+        }
+        if preferences.notifyOnlyInBackground, isBackgroundFilterable {
             if let remembered = lastClientBundleIDs[event.agent],
                NSWorkspace.shared.frontmostApplication?.bundleIdentifier == remembered {
                 return
             }
         }
 
-        playSound(preferences.completionSound, volume: preferences.soundVolume)
+        let soundPreset: NotificationSoundPreset
+        if case .questionAsked = event.kind, preferences.completionSound != .none {
+            soundPreset = .ping
+        } else {
+            soundPreset = preferences.completionSound
+        }
+        playSound(soundPreset, volume: preferences.soundVolume)
         postBanner(
             identifier: "agentnotch.\(event.agent.rawValue).\(UUID().uuidString)",
             title: event.title,

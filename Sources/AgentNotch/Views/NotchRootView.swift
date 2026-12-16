@@ -59,6 +59,11 @@ struct NotchRootView: View {
 
     static let approvalWidth: CGFloat = 424
     static let approvalExtraHeight: CGFloat = 136
+    static let questionWidth: CGFloat = 408
+
+    static func questionExtraHeight(for prompt: AgentQuestionPrompt) -> CGFloat {
+        (prompt.question?.isEmpty == false) ? 118 : 74
+    }
 
     static func computeExpandedHeight(coordinator: UsageCoordinator, uiState: NotchUIState) -> CGFloat {
         let prefs = coordinator.preferences
@@ -77,6 +82,9 @@ struct NotchRootView: View {
         var extra: CGFloat = 0
         if !coordinator.pendingApprovals.isEmpty {
             extra += 126
+        }
+        if let q = coordinator.activeQuestion {
+            extra += questionExtraHeight(for: q)
         }
         if !coordinator.sessions.isEmpty {
             let shownCount = min(coordinator.sessions.count, 3)
@@ -101,18 +109,29 @@ struct NotchRootView: View {
         let isExpanded = uiState.isExpanded
         let pendingApproval = coordinator.pendingApprovals.first
         let isShowingApproval = (pendingApproval != nil && !isExpanded)
-        let isPeeking = uiState.isPeeking && !isShowingApproval
+        let activeQuestion = coordinator.activeQuestion
+        let isShowingQuestion = (!isShowingApproval && activeQuestion != nil && !isExpanded)
+        let hasCompactBanner = isShowingApproval || isShowingQuestion
+        let isPeeking = uiState.isPeeking && !hasCompactBanner
         let anim = prefs.animationStyle
 
         let approvalWidth = min(Self.approvalWidth, metrics.expandedFrame(height: metrics.collapsedFrame.height + Self.approvalExtraHeight, width: Self.approvalWidth).width)
         let approvalHeight = metrics.collapsedFrame.height + Self.approvalExtraHeight
 
-        let targetWidth = isExpanded ? expandedWidth : (isShowingApproval ? approvalWidth : metrics.collapsedFrame.width)
-        let targetHeight = isExpanded ? expandedHeight : (isShowingApproval ? approvalHeight : metrics.collapsedFrame.height)
-        let topEar: CGFloat = (isExpanded || isShowingApproval)
+        let qExtra = activeQuestion.map { Self.questionExtraHeight(for: $0) } ?? 108
+        let questionWidth = min(Self.questionWidth, metrics.expandedFrame(height: metrics.collapsedFrame.height + qExtra, width: Self.questionWidth).width)
+        let questionHeight = metrics.collapsedFrame.height + qExtra
+
+        let targetWidth = isExpanded
+            ? expandedWidth
+            : (isShowingApproval ? approvalWidth : (isShowingQuestion ? questionWidth : metrics.collapsedFrame.width))
+        let targetHeight = isExpanded
+            ? expandedHeight
+            : (isShowingApproval ? approvalHeight : (isShowingQuestion ? questionHeight : metrics.collapsedFrame.height))
+        let topEar: CGFloat = (isExpanded || hasCompactBanner)
             ? (metrics.hasPhysicalNotch ? CGFloat(prefs.topShoulderRadius) : 0)
             : (metrics.hasPhysicalNotch ? 12 : 0)
-        let bottomRadius: CGFloat = isExpanded ? CGFloat(prefs.bottomCornerRadius) : (isShowingApproval ? 24 : 16)
+        let bottomRadius: CGFloat = isExpanded ? CGFloat(prefs.bottomCornerRadius) : (hasCompactBanner ? 24 : 16)
         let shell = NotchShellShape(topEarRadius: topEar, bottomCornerRadius: bottomRadius)
 
         // Scale the black-to-glass fade dynamically from `prefs.glassDarkness`
@@ -122,7 +141,7 @@ struct NotchRootView: View {
 
         ZStack(alignment: .top) {
             // Compact liquid-glass tongue emerging directly out of the bottom edge of the black notch (zero gap)
-            if !isShowingApproval, let peek = uiState.activePeek, shouldShowPeek(peek) {
+            if !hasCompactBanner, let peek = uiState.activePeek, shouldShowPeek(peek) {
                 peekTongueContent(peek: peek)
                     .offset(y: isPeeking ? metrics.collapsedFrame.height - 1 : max(0, metrics.collapsedFrame.height - 34))
                     .opacity(isPeeking ? 1.0 : 0.0)
@@ -132,9 +151,9 @@ struct NotchRootView: View {
             }
 
             ZStack(alignment: .top) {
-                // Background layer 1: Pure hardware black when collapsed (and no approval prompt)
+                // Background layer 1: Pure hardware black when collapsed (and no active banner)
                 Color.black
-                    .opacity((!isExpanded && !isShowingApproval && metrics.hasPhysicalNotch) ? 1.0 : 0.0)
+                    .opacity((!isExpanded && !hasCompactBanner && metrics.hasPhysicalNotch) ? 1.0 : 0.0)
                     .allowsHitTesting(false)
 
                 // Background layer 2: Multi-stop velvet black-at-top melting smoothly into clear Liquid Glass downward
@@ -150,10 +169,10 @@ struct NotchRootView: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .opacity((isExpanded || isShowingApproval) ? 1.0 : (metrics.hasPhysicalNotch ? 0.0 : 0.88))
+                .opacity((isExpanded || hasCompactBanner) ? 1.0 : (metrics.hasPhysicalNotch ? 0.0 : 0.88))
                 .allowsHitTesting(false)
 
-                // Collapsed notch ears (stay anchored at top; also remain visible above compact approval card)
+                // Collapsed notch ears (stay anchored at top; also remain visible above compact banners)
                 collapsedContent(metrics: metrics)
                     .opacity(isExpanded ? 0.0 : 1.0)
                     .scaleEffect(isExpanded ? 0.96 : 1.0, anchor: .top)
@@ -176,6 +195,28 @@ struct NotchRootView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
+                // Compact notch agent-question banner emerging directly below physical notch
+                if isShowingQuestion, let prompt = activeQuestion {
+                    let hPad = metrics.hasPhysicalNotch ? max(18, CGFloat(prefs.topShoulderRadius) + 6) : 12
+                    QuestionBannerView(
+                        prompt: prompt,
+                        compact: true,
+                        onReply: {
+                            onFocusClientApp(prompt.agent)
+                            if !prompt.isBlocking {
+                                coordinator.dismissActiveQuestion()
+                            }
+                        },
+                        onDismiss: {
+                            coordinator.dismissActiveQuestion()
+                        }
+                    )
+                    .padding(.horizontal, hPad)
+                    .frame(width: questionWidth, alignment: .top)
+                    .padding(.top, metrics.collapsedFrame.height + 2)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 // Expanded HUD content (fixed target width so text never squishes during morph)
                 expandedContent(metrics: metrics)
                     .frame(width: expandedWidth, height: expandedHeight, alignment: .top)
@@ -188,12 +229,14 @@ struct NotchRootView: View {
             .frame(width: targetWidth, height: targetHeight, alignment: .top)
             .clipShape(shell)
             .glassEffect(
-                (isExpanded || isShowingApproval || !metrics.hasPhysicalNotch) ? .clear : .identity,
+                (isExpanded || hasCompactBanner || !metrics.hasPhysicalNotch) ? .clear : .identity,
                 in: shell
             )
             .overlay {
-                let effectiveRim = isShowingApproval ? max(0.32, prefs.rimGlowOpacity) : prefs.rimGlowOpacity
-                let rimColor: Color = isShowingApproval ? .orange : .white
+                let effectiveRim = hasCompactBanner ? max(0.32, prefs.rimGlowOpacity) : prefs.rimGlowOpacity
+                let rimColor: Color = isShowingApproval
+                    ? .orange
+                    : (isShowingQuestion ? Color(red: 0.56, green: 0.52, blue: 1.0) : .white)
                 if effectiveRim > 0.005 {
                     shell
                         .stroke(
@@ -207,9 +250,9 @@ struct NotchRootView: View {
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: isShowingApproval ? 0.85 : 0.5
+                            lineWidth: hasCompactBanner ? 0.85 : 0.5
                         )
-                        .opacity((isExpanded || isShowingApproval) ? 1.0 : 0.0)
+                        .opacity((isExpanded || hasCompactBanner) ? 1.0 : 0.0)
                         .allowsHitTesting(false)
                 }
             }
@@ -220,6 +263,7 @@ struct NotchRootView: View {
         .animation(.spring(response: anim.response, dampingFraction: anim.dampingFraction, blendDuration: 0.12), value: uiState.isExpanded)
         .animation(.spring(response: anim.response, dampingFraction: anim.dampingFraction, blendDuration: 0.10), value: uiState.activePeek)
         .animation(.spring(response: anim.response, dampingFraction: anim.dampingFraction, blendDuration: 0.10), value: coordinator.pendingApprovals.first?.id)
+        .animation(.spring(response: anim.response, dampingFraction: anim.dampingFraction, blendDuration: 0.10), value: coordinator.activeQuestion?.updatedAt)
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: uiState.isSettingsOpen)
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: prefs.hudWidthPreset)
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: uiState.mainSection)
@@ -382,6 +426,21 @@ struct NotchRootView: View {
                             compact: false,
                             onDecision: { decision, allowForSession in
                                 coordinator.resolveApproval(pending, decision: decision, allowForSession: allowForSession)
+                            }
+                        )
+                    }
+                    if let prompt = coordinator.activeQuestion {
+                        QuestionBannerView(
+                            prompt: prompt,
+                            compact: false,
+                            onReply: {
+                                onFocusClientApp(prompt.agent)
+                                if !prompt.isBlocking {
+                                    coordinator.dismissActiveQuestion()
+                                }
+                            },
+                            onDismiss: {
+                                coordinator.dismissActiveQuestion()
                             }
                         )
                     }
@@ -580,6 +639,13 @@ struct NotchRootView: View {
                     .symbolEffect(.pulse, isActive: !uiState.isExpanded)
                     .shadow(color: Color.orange.opacity(0.65), radius: 5)
                     .transition(.scale.combined(with: .opacity))
+            case .askingQuestion:
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
+                    .symbolEffect(.pulse, isActive: !uiState.isExpanded)
+                    .shadow(color: Color(red: 0.56, green: 0.52, blue: 1.0).opacity(0.65), radius: 5)
+                    .transition(.scale.combined(with: .opacity))
             case .thinking, .usingTool:
                 HStack(spacing: 3) {
                     ThinkingDotsLottieView(
@@ -602,11 +668,19 @@ struct NotchRootView: View {
                 .transition(.scale.combined(with: .opacity))
             case .completed:
                 HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(Color(red: 0.25, green: 0.86, blue: 0.52))
-                        .symbolEffect(.bounce, value: active.activity.updatedAt)
-                        .shadow(color: Color.green.opacity(0.55), radius: 4)
+                    if active.activity.questionText?.isEmpty == false {
+                        Image(systemName: "questionmark.bubble.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
+                            .symbolEffect(.pulse, isActive: !uiState.isExpanded)
+                            .shadow(color: Color(red: 0.56, green: 0.52, blue: 1.0).opacity(0.60), radius: 4)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(Color(red: 0.25, green: 0.86, blue: 0.52))
+                            .symbolEffect(.bounce, value: active.activity.updatedAt)
+                            .shadow(color: Color.green.opacity(0.55), radius: 4)
+                    }
                 }
                 .transition(.scale.combined(with: .opacity))
             case .idle:

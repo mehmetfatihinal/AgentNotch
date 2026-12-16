@@ -116,7 +116,14 @@ struct SessionsSectionView: View {
 
             Spacer(minLength: 4)
 
-            if session.isRunning, let started = session.turnStartedAt {
+            if session.phase == .askingQuestion {
+                Text("Soru")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 0.56, green: 0.52, blue: 1.0).opacity(0.18), in: Capsule(style: .continuous))
+            } else if session.isRunning, let started = session.turnStartedAt {
                 Text(formatElapsed(from: started, now: now))
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
                     .foregroundStyle(session.phase == .waitingApproval ? .orange : accent)
@@ -155,6 +162,10 @@ struct SessionsSectionView: View {
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.orange)
+        case .askingQuestion:
+            Image(systemName: "questionmark.bubble.fill")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
         case .thinking, .usingTool:
             ThinkingDotsLottieView(
                 width: 20 * min(1.1, dotScale),
@@ -181,6 +192,11 @@ struct SessionsSectionView: View {
                 return "Onay bekliyor · \(tool)"
             }
             return "Onay bekliyor"
+        case .askingQuestion:
+            if let q = session.questionText, !q.isEmpty {
+                return "Soru soruyor · \(q)"
+            }
+            return "Soru soruyor"
         case .usingTool:
             if let tool = session.toolName {
                 return "Çalışıyor · \(tool)"
@@ -204,6 +220,7 @@ struct SessionsSectionView: View {
     private func subtitleColor(for session: AgentSessionInfo, accent: Color) -> Color {
         switch session.phase {
         case .waitingApproval: return .orange
+        case .askingQuestion: return Color(red: 0.56, green: 0.52, blue: 1.0)
         case .thinking, .usingTool: return accent
         case .completed: return .green
         case .idle: return .secondary

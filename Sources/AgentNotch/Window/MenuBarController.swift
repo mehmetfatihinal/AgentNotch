@@ -52,6 +52,9 @@ final class MenuBarController: NSObject {
             case .waitingApproval:
                 symbolName = "exclamationmark.shield.fill"
                 tooltipSuffix = " — \(active.kind.shortName): Onay bekliyor"
+            case .askingQuestion:
+                symbolName = "questionmark.bubble.fill"
+                tooltipSuffix = " — \(active.kind.shortName): Soru soruyor"
             case .thinking, .usingTool:
                 symbolName = "ellipsis.bubble.fill"
                 tooltipSuffix = " — \(active.kind.shortName): \(active.activity.label)"

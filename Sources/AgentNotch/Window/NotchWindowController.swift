@@ -36,6 +36,8 @@ final class NotchWindowController {
     var isPinned: Bool { uiState.isPinned }
     var isSettingsOpen: Bool { uiState.isSettingsOpen }
     var isShowingApproval: Bool { !coordinator.pendingApprovals.isEmpty && !uiState.isExpanded }
+    var isShowingQuestion: Bool { !isShowingApproval && coordinator.activeQuestion != nil && !uiState.isExpanded }
+    var hasCompactBanner: Bool { isShowingApproval || isShowingQuestion }
 
     init(coordinator: UsageCoordinator) {
         self.coordinator = coordinator
@@ -60,7 +62,7 @@ final class NotchWindowController {
         container.onMouseDown = { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if !self.uiState.isExpanded && !self.isShowingApproval {
+                if !self.uiState.isExpanded && !self.hasCompactBanner {
                     self.expand()
                 } else {
                     self.panel.makeKeyAndOrderFront(nil)
@@ -111,9 +113,9 @@ final class NotchWindowController {
         onStateChanged?()
     }
 
-    func syncForApprovalChange() {
+    func syncForBannerChange() {
         hoverOpenTask?.cancel()
-        if isShowingApproval {
+        if hasCompactBanner {
             peekDismissTask?.cancel()
             uiState.activePeek = nil
             syncInteractionGeometry()
@@ -125,7 +127,7 @@ final class NotchWindowController {
     }
 
     func showCompletionPeek(agent: AgentKind, tokens: Int?, durationSeconds: Int?) {
-        guard !uiState.isExpanded, !isShowingApproval, coordinator.preferences.showCompletionPeek else { return }
+        guard !uiState.isExpanded, !hasCompactBanner, coordinator.preferences.showCompletionPeek else { return }
         peekDismissTask?.cancel()
         uiState.activePeek = CompletionPeekInfo(
             agent: agent,
@@ -198,11 +200,15 @@ final class NotchWindowController {
             let h = uiState.metrics.collapsedFrame.height + NotchRootView.approvalExtraHeight
             return uiState.metrics.expandedFrame(height: h, width: NotchRootView.approvalWidth)
         }
+        if isShowingQuestion, let prompt = coordinator.activeQuestion {
+            let h = uiState.metrics.collapsedFrame.height + NotchRootView.questionExtraHeight(for: prompt)
+            return uiState.metrics.expandedFrame(height: h, width: NotchRootView.questionWidth)
+        }
         return uiState.metrics.collapsedFrame
     }
 
     private func syncInteractionGeometry() {
-        panel.ignoresMouseEvents = !(uiState.isExpanded || isShowingApproval)
+        panel.ignoresMouseEvents = !(uiState.isExpanded || hasCompactBanner)
         let canvasBounds = containerView.bounds
         let visibleScreen = activeVisibleScreenRect()
         let activeW = min(canvasBounds.width, visibleScreen.width)
@@ -269,7 +275,7 @@ final class NotchWindowController {
             let eventWindow = event.window
             let shouldConsume = MainActor.assumeIsolated {
                 guard let self, eventWindow === self.panel else { return false }
-                if !self.uiState.isExpanded && !self.isShowingApproval {
+                if !self.uiState.isExpanded && !self.hasCompactBanner {
                     self.expand()
                     return true
                 }
@@ -294,8 +300,8 @@ final class NotchWindowController {
     }
 
     private func evaluatePointerLocation() {
-        if uiState.isExpanded || isShowingApproval {
-            // Keep activeHitRect synced if sessions/approvals/agents changed height
+        if uiState.isExpanded || hasCompactBanner {
+            // Keep activeHitRect synced if sessions/approvals/questions/agents changed height
             syncInteractionGeometry()
         }
         let hitRect = activeVisibleScreenRect().insetBy(dx: -4, dy: -4)
@@ -309,7 +315,7 @@ final class NotchWindowController {
         let mouseLoc = NSEvent.mouseLocation
         let visibleRect = activeVisibleScreenRect()
         if !uiState.isExpanded {
-            if !isShowingApproval && visibleRect.insetBy(dx: -4, dy: -2).contains(mouseLoc) {
+            if !hasCompactBanner && visibleRect.insetBy(dx: -4, dy: -2).contains(mouseLoc) {
                 expand()
             }
             return
@@ -329,7 +335,7 @@ final class NotchWindowController {
         lastHoverInside = hovering
         if hovering {
             hoverCloseTask?.cancel()
-            guard !uiState.isExpanded, !isShowingApproval, coordinator.preferences.hoverToExpand else { return }
+            guard !uiState.isExpanded, !hasCompactBanner, coordinator.preferences.hoverToExpand else { return }
             hoverOpenTask?.cancel()
             let openMs = max(0, coordinator.preferences.hoverOpenDelayMs)
             hoverOpenTask = Task { [weak self] in

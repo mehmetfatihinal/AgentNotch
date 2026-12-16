@@ -1,6 +1,32 @@
 import Foundation
 import Observation
 
+/// Active agent question waiting for the user's answer in a terminal/editor.
+public struct AgentQuestionPrompt: Equatable, Sendable {
+    public let agent: AgentKind
+    public let projectName: String?
+    public let question: String?
+    public let questionCount: Int?
+    public let updatedAt: Date
+    public let isBlocking: Bool
+
+    public init(
+        agent: AgentKind,
+        projectName: String? = nil,
+        question: String? = nil,
+        questionCount: Int? = nil,
+        updatedAt: Date = Date(),
+        isBlocking: Bool = true
+    ) {
+        self.agent = agent
+        self.projectName = projectName
+        self.question = question
+        self.questionCount = questionCount
+        self.updatedAt = updatedAt
+        self.isBlocking = isBlocking
+    }
+}
+
 /// Central main-actor state coordinator polling all AI agent usage providers and local hook caches.
 @MainActor
 @Observable
@@ -10,6 +36,7 @@ public final class UsageCoordinator {
     public private(set) var devServers: [LocalDevServer] = []
     public private(set) var sessions: [AgentSessionInfo] = []
     public private(set) var pendingApprovals: [ToolApprovalRequest] = []
+    public private(set) var activeQuestion: AgentQuestionPrompt? = nil
     public private(set) var isScanningServers: Bool = false
     public private(set) var isRefreshing: Bool = false
     public private(set) var lastUpdated: Date?
@@ -23,6 +50,7 @@ public final class UsageCoordinator {
     public var onAgentStartedThinking: ((AgentKind) -> Void)?
     public var onApprovalRequested: ((ToolApprovalRequest) -> Void)?
     public var onPendingApprovalsChanged: (() -> Void)?
+    public var onActiveQuestionChanged: (() -> Void)?
 
     public var preferences: AppPreferences {
         didSet {
@@ -44,8 +72,9 @@ public final class UsageCoordinator {
             ) {
                 approvalServer.writeApprovalConfig(preferences: preferences, active: true)
             }
-            if oldValue.enabledAgents != preferences.enabledAgents {
+            if oldValue.enabledAgents != preferences.enabledAgents || oldValue.notifyAgentQuestions != preferences.notifyAgentQuestions {
                 refreshSessionsOnly()
+                syncActiveQuestion()
             }
         }
     }
@@ -62,6 +91,8 @@ public final class UsageCoordinator {
     private var lastObservedCacheMtime: Date?
     private var alertEvaluator = AlertEvaluator()
     private var lastThinkingNotifiedAt: [AgentKind: Date] = [:]
+    private var dismissedQuestionTimestamps: [AgentKind: Date] = [:]
+    private let startupDate = Date()
 
     private static let preferencesKey = "com.fatihsmac.AgentNotch.preferences"
 
@@ -239,11 +270,18 @@ public final class UsageCoordinator {
         onPendingApprovalsChanged?()
     }
 
+    public func dismissActiveQuestion() {
+        guard let q = activeQuestion else { return }
+        dismissedQuestionTimestamps[q.agent] = q.updatedAt
+        activeQuestion = nil
+        onActiveQuestionChanged?()
+    }
+
     public var activeRunningSessionCount: Int {
         sessions.filter { $0.isRunning }.count
     }
 
-    /// Highest-priority active turn state across enabled agents (waitingApproval > thinking/usingTool > completed).
+    /// Highest-priority active turn state across enabled agents (waitingApproval > askingQuestion > thinking/usingTool > completed).
     public var activeNotchActivity: (kind: AgentKind, activity: LiveActivity)? {
         if let pending = pendingApprovals.first {
             let act = LiveActivity(
@@ -264,6 +302,23 @@ public final class UsageCoordinator {
             .sorted(by: { $0.1.updatedAt > $1.1.updatedAt })
             .first {
             return waiting
+        }
+        if let asking = enabledActivities
+            .filter({ $0.1.phase == .askingQuestion })
+            .sorted(by: { $0.1.updatedAt > $1.1.updatedAt })
+            .first {
+            return asking
+        }
+        if let askingSession = sessions.first(where: { $0.phase == .askingQuestion }) {
+            let label = askingSession.questionText.map { "Soru soruyor · \($0)" } ?? "Soru soruyor"
+            let synthetic = LiveActivity(
+                phase: .askingQuestion,
+                isRunning: false,
+                label: label,
+                questionText: askingSession.questionText,
+                updatedAt: askingSession.updatedAt
+            )
+            return (askingSession.agent, synthetic)
         }
         if let active = enabledActivities
             .filter({ $0.1.phase == .thinking || $0.1.phase == .usingTool })
@@ -333,6 +388,7 @@ public final class UsageCoordinator {
 
         lastUpdated = Date()
         refreshSessionsOnly(now: lastUpdated ?? Date())
+        syncActiveQuestion(now: lastUpdated ?? Date())
         refreshBridgeStatusFlags()
         writeSanitizedHeartbeat()
         lastObservedCacheMtime = bridgeManager.latestCacheModificationDate()
@@ -366,6 +422,7 @@ public final class UsageCoordinator {
             for: kind,
             activity: activity,
             enabled: preferences.notifyTurnCompleted || preferences.showCompletionPeek,
+            notifyQuestions: preferences.notifyAgentQuestions,
             minDurationSeconds: preferences.minTurnDurationForAlertSeconds
         ) {
             onAlertEvent?(event)
@@ -437,6 +494,8 @@ public final class UsageCoordinator {
                     isRunning: hookAct.isRunning,
                     label: hookAct.label,
                     toolName: hookAct.toolName,
+                    questionText: hookAct.questionText,
+                    questionCount: hookAct.questionCount,
                     contextUsedPercent: sl?.contextUsedPercent,
                     costUSD: sl?.costUSD,
                     lastTurnTokens: hookAct.lastTurnTokens,
@@ -473,6 +532,83 @@ public final class UsageCoordinator {
                 providers[.claude] = updated
                 emitAlertsIfNeeded(for: updated)
             }
+        }
+
+        syncActiveQuestion(now: now)
+    }
+
+    private func syncActiveQuestion(now: Date = Date()) {
+        guard preferences.notifyAgentQuestions else {
+            if activeQuestion != nil {
+                activeQuestion = nil
+                onActiveQuestionChanged?()
+            }
+            return
+        }
+
+        var candidate: AgentQuestionPrompt?
+
+        // 1. Mid-turn blocking interactive question (ask_question / AskUserQuestion)
+        if let askingSession = sessions.first(where: { $0.phase == .askingQuestion }) {
+            let act = providers[askingSession.agent]?.liveActivity
+            let updatedAt = act?.phase == .askingQuestion ? max(askingSession.updatedAt, act!.updatedAt) : askingSession.updatedAt
+            if dismissedQuestionTimestamps[askingSession.agent] != updatedAt {
+                candidate = AgentQuestionPrompt(
+                    agent: askingSession.agent,
+                    projectName: askingSession.projectName,
+                    question: askingSession.questionText ?? act?.questionText,
+                    questionCount: act?.questionCount,
+                    updatedAt: updatedAt,
+                    isBlocking: true
+                )
+            }
+        } else {
+            let askingActs: [(AgentKind, LiveActivity)] = enabledKinds.compactMap { kind in
+                guard let act = providers[kind]?.liveActivity, act.phase == .askingQuestion else { return nil }
+                return (kind, act)
+            }.sorted { $0.1.updatedAt > $1.1.updatedAt }
+
+            if let (kind, act) = askingActs.first, dismissedQuestionTimestamps[kind] != act.updatedAt {
+                let proj = sessions.first(where: { $0.agent == kind })?.projectName
+                candidate = AgentQuestionPrompt(
+                    agent: kind,
+                    projectName: proj,
+                    question: act.questionText,
+                    questionCount: act.questionCount,
+                    updatedAt: act.updatedAt,
+                    isBlocking: true
+                )
+            }
+        }
+
+        // 2. End-of-turn plain-text question (Stop where final assistant sentence ends with '?')
+        if candidate == nil {
+            let questionStops: [(AgentKind, LiveActivity)] = enabledKinds.compactMap { kind in
+                guard let act = providers[kind]?.liveActivity,
+                      act.phase == .completed,
+                      act.updatedAt > startupDate,
+                      let q = act.questionText, !q.isEmpty else { return nil }
+                return (kind, act)
+            }.sorted { $0.1.updatedAt > $1.1.updatedAt }
+
+            if let (kind, act) = questionStops.first,
+               dismissedQuestionTimestamps[kind] != act.updatedAt,
+               now.timeIntervalSince(act.updatedAt) <= max(15, TimeInterval(preferences.checkmarkDurationSeconds)) {
+                let proj = sessions.first(where: { $0.agent == kind })?.projectName
+                candidate = AgentQuestionPrompt(
+                    agent: kind,
+                    projectName: proj,
+                    question: act.questionText,
+                    questionCount: 1,
+                    updatedAt: act.updatedAt,
+                    isBlocking: false
+                )
+            }
+        }
+
+        if activeQuestion != candidate {
+            activeQuestion = candidate
+            onActiveQuestionChanged?()
         }
     }
 

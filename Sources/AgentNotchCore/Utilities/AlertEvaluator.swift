@@ -6,6 +6,7 @@ public struct AgentAlertEvent: Sendable, Equatable {
         case quotaLow20(remainingPercent: Int)
         case quotaCritical10(remainingPercent: Int)
         case quotaRefreshed(remainingPercent: Int)
+        case questionAsked(question: String?, questionCount: Int?)
         case turnCompleted(tokens: Int?, durationSeconds: Int?)
     }
 
@@ -35,6 +36,7 @@ public struct AlertEvaluator: Sendable {
     private var lastRemaining: [AgentKind: Double] = [:]
     private var lastPhase: [AgentKind: ActivityPhase] = [:]
     private var lastNotifiedStopTimestamp: [AgentKind: Date] = [:]
+    private var lastNotifiedQuestionTimestamp: [AgentKind: Date] = [:]
 
     public init(startupDate: Date = Date()) {
         self.startupDate = startupDate
@@ -105,18 +107,46 @@ public struct AlertEvaluator: Sendable {
         for kind: AgentKind,
         activity: LiveActivity?,
         enabled: Bool,
+        notifyQuestions: Bool = true,
         minDurationSeconds: Int = 0
     ) -> AgentAlertEvent? {
         let newPhase = activity?.phase ?? .idle
         let prevPhase = lastPhase[kind]
         lastPhase[kind] = newPhase
 
-        guard enabled, let activity, newPhase == .completed else {
+        guard let activity else {
             return nil
         }
 
-        // Ignore historical completions that happened before AgentNotch launched
+        // Ignore historical events that happened before AgentNotch launched
         if activity.updatedAt <= startupDate {
+            return nil
+        }
+
+        // 1. Mid-turn interactive question (ask_question / AskUserQuestion)
+        if newPhase == .askingQuestion {
+            guard notifyQuestions else { return nil }
+            if let lastQ = lastNotifiedQuestionTimestamp[kind], activity.updatedAt <= lastQ {
+                return nil
+            }
+            lastNotifiedQuestionTimestamp[kind] = activity.updatedAt
+            let preview = activity.questionText?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body: String
+            if let preview, !preview.isEmpty {
+                body = preview
+            } else {
+                body = "Devam etmek için yanıtınızı bekliyor — terminale dönmek için tıklayın."
+            }
+            return AgentAlertEvent(
+                agent: kind,
+                kind: .questionAsked(question: preview, questionCount: activity.questionCount),
+                title: "\(kind.shortName) Soru Soruyor",
+                body: body
+            )
+        }
+
+        // 2. Turn completed (Stop)
+        guard enabled, newPhase == .completed else {
             return nil
         }
 
@@ -125,14 +155,31 @@ public struct AlertEvaluator: Sendable {
             return nil
         }
 
-        // Fire when transitioning from thinking/usingTool OR when a fresh Stop event arrives after launch
-        let transitionedFromActive = (prevPhase == .thinking || prevPhase == .usingTool || prevPhase == .waitingApproval)
+        // Fire when transitioning from active phase OR when a fresh Stop event arrives after launch
+        let transitionedFromActive = (
+            prevPhase == .thinking ||
+            prevPhase == .usingTool ||
+            prevPhase == .waitingApproval ||
+            prevPhase == .askingQuestion
+        )
         let isFreshPostStartupStop = (prevPhase != .completed)
         guard transitionedFromActive || isFreshPostStartupStop else {
             return nil
         }
 
         lastNotifiedStopTimestamp[kind] = activity.updatedAt
+
+        // If the agent ended its turn with a direct plain-text question, surface it as a question alert
+        if notifyQuestions,
+           let trailingQ = activity.questionText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trailingQ.isEmpty {
+            return AgentAlertEvent(
+                agent: kind,
+                kind: .questionAsked(question: trailingQ, questionCount: 1),
+                title: "\(kind.shortName) Soru Soruyor",
+                body: trailingQ
+            )
+        }
 
         if minDurationSeconds > 0, let dur = activity.lastTurnDurationSeconds, dur < minDurationSeconds {
             return nil

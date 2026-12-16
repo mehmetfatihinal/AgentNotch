@@ -182,8 +182,11 @@ struct ProviderCardView: View {
                     Button {
                         onFocusClientApp?()
                     } label: {
-                        Label("Dön", systemImage: "arrow.up.forward.app")
-                            .font(.system(size: 10, weight: .semibold))
+                        Label(
+                            state.liveActivity?.phase == .askingQuestion ? "Yanıtla" : "Dön",
+                            systemImage: "arrow.up.forward.app"
+                        )
+                        .font(.system(size: 10, weight: .semibold))
                     }
                     .buttonStyle(.glass)
                     .controlSize(.mini)
@@ -200,6 +203,10 @@ struct ProviderCardView: View {
                 Image(systemName: "exclamationmark.shield.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.orange)
+            case .askingQuestion:
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
             case .thinking, .usingTool:
                 ThinkingDotsLottieView(
                     width: 20 * dotScale,
@@ -232,6 +239,8 @@ struct ProviderCardView: View {
         switch phase {
         case .waitingApproval:
             return .orange
+        case .askingQuestion:
+            return Color(red: 0.56, green: 0.52, blue: 1.0)
         case .thinking, .usingTool:
             return accent
         case .completed:
