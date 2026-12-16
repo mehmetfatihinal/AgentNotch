@@ -79,7 +79,11 @@ final class MenuBarController: NSObject {
 
         let badge = coordinator.summaryBadgeText
         button.title = badge == "—" ? "" : " \(badge)"
-        button.toolTip = "AgentNotch — Yapay Zeka Kota Monitörü\(tooltipSuffix)"
+        if coordinator.preferences.privacyModeEnabled {
+            button.toolTip = "AgentNotch — Gizlilik / Sunum Modu Aktif"
+        } else {
+            button.toolTip = "AgentNotch — Yapay Zeka Kota Monitörü\(tooltipSuffix)"
+        }
     }
 
     @objc private func handleStatusButtonClick(_ sender: NSStatusBarButton) {
@@ -109,6 +113,11 @@ final class MenuBarController: NSObject {
         pinItem.target = self
         menu.addItem(pinItem)
 
+        let privacyItem = NSMenuItem(title: "Gizlilik / Sunum Modu", action: #selector(menuTogglePrivacy), keyEquivalent: "")
+        privacyItem.target = self
+        privacyItem.state = coordinator.preferences.privacyModeEnabled ? .on : .off
+        menu.addItem(privacyItem)
+
         let settingsItem = NSMenuItem(title: "Ayarlar...", action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -134,6 +143,11 @@ final class MenuBarController: NSObject {
 
     @objc private func menuTogglePin() {
         windowController.togglePin()
+    }
+
+    @objc private func menuTogglePrivacy() {
+        coordinator.preferences.privacyModeEnabled.toggle()
+        syncVisibilityAndTitle()
     }
 
     @objc private func menuOpenSettings() {

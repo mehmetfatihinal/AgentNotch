@@ -35,6 +35,9 @@ public final class UsageCoordinator {
     public private(set) var burnRates: [AgentKind: BurnRateEstimate] = [:]
     public private(set) var devServers: [LocalDevServer] = []
     public private(set) var sessions: [AgentSessionInfo] = []
+    public private(set) var sessionGitStatuses: [String: SessionGitStatus] = [:]
+    public private(set) var analytics: UsageAnalyticsSummary? = nil
+    public private(set) var isScanningAnalytics: Bool = false
     public private(set) var pendingApprovals: [ToolApprovalRequest] = []
     public private(set) var activeQuestion: AgentQuestionPrompt? = nil
     public private(set) var isScanningServers: Bool = false
@@ -92,6 +95,7 @@ public final class UsageCoordinator {
     private var alertEvaluator = AlertEvaluator()
     private var lastThinkingNotifiedAt: [AgentKind: Date] = [:]
     private var dismissedQuestionTimestamps: [AgentKind: Date] = [:]
+    private var lastGitCheckByCwd: [String: Date] = [:]
     private let startupDate = Date()
 
     private static let preferencesKey = "com.fatihsmac.AgentNotch.preferences"
@@ -214,6 +218,55 @@ public final class UsageCoordinator {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             await self?.refreshDevServers()
+        }
+    }
+
+    public func refreshAnalytics() async {
+        guard !isScanningAnalytics else { return }
+        isScanningAnalytics = true
+        analytics = await UsageAnalyticsScanner.scan()
+        isScanningAnalytics = false
+    }
+
+    public func fetchSessionDiffStat(cwd: String) async -> String? {
+        await GitStatusInspector.fetchDiffStat(cwd: cwd)
+    }
+
+    private func refreshSessionGitStatuses(force: Bool = false) {
+        let now = Date()
+        let uniqueCwds = Array(Set(sessions.compactMap { $0.cwd }.filter { !$0.isEmpty }))
+        let staleCwds = uniqueCwds.filter { cwd in
+            if force { return true }
+            guard let last = lastGitCheckByCwd[cwd] else { return true }
+            return now.timeIntervalSince(last) >= 8.0
+        }
+        guard !staleCwds.isEmpty else { return }
+        for cwd in staleCwds {
+            lastGitCheckByCwd[cwd] = now
+        }
+        Task { [weak self] in
+            var results: [String: SessionGitStatus] = [:]
+            await withTaskGroup(of: (String, SessionGitStatus?).self) { group in
+                for cwd in staleCwds {
+                    group.addTask {
+                        let status = await GitStatusInspector.inspect(cwd: cwd)
+                        return (cwd, status)
+                    }
+                }
+                for await (cwd, status) in group {
+                    if let status {
+                        results[cwd] = status
+                    }
+                }
+            }
+            guard let self else { return }
+            for cwd in staleCwds {
+                if let st = results[cwd] {
+                    self.sessionGitStatuses[cwd] = st
+                } else {
+                    self.sessionGitStatuses.removeValue(forKey: cwd)
+                }
+            }
         }
     }
 
@@ -388,6 +441,7 @@ public final class UsageCoordinator {
 
         lastUpdated = Date()
         refreshSessionsOnly(now: lastUpdated ?? Date())
+        refreshSessionGitStatuses(force: true)
         syncActiveQuestion(now: lastUpdated ?? Date())
         refreshBridgeStatusFlags()
         writeSanitizedHeartbeat()
@@ -619,6 +673,7 @@ public final class UsageCoordinator {
             .filter { preferences.isEnabled($0.agent) }
         if sessions != updated {
             sessions = updated
+            refreshSessionGitStatuses(force: false)
         }
     }
 

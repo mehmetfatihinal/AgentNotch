@@ -5,6 +5,7 @@ struct ApprovalBannerView: View {
     let request: ToolApprovalRequest
     let queueCount: Int
     let compact: Bool
+    var privacyMode: Bool = false
     let onDecision: (ToolApprovalDecision, Bool) -> Void
 
     var body: some View {
@@ -43,7 +44,7 @@ struct ApprovalBannerView: View {
                 .foregroundStyle(.orange)
                 .symbolEffect(.pulse)
 
-            Text("\(request.agent.shortName) · \(request.projectName)")
+            Text("\(request.agent.shortName) · \(privacyMode ? "Gizli Proje" : request.projectName)")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
@@ -72,9 +73,10 @@ struct ApprovalBannerView: View {
     }
 
     private var summaryBox: some View {
-        Text(request.summary)
+        let displayText = privacyMode ? "Komut içeriği gizlendi (Gizlilik Modu)" : request.summary
+        return Text(displayText)
             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.92))
+            .foregroundStyle(privacyMode ? .white.opacity(0.60) : .white.opacity(0.92))
             .lineLimit(2)
             .truncationMode(.middle)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,7 +87,7 @@ struct ApprovalBannerView: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
             )
-            .help(request.summary)
+            .help(displayText)
     }
 
     private var actionRow: some View {
@@ -94,45 +96,74 @@ struct ApprovalBannerView: View {
                 Button {
                     onDecision(.deny, false)
                 } label: {
-                    Label("Reddet", systemImage: "xmark")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("Reddet")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        keyHint("N")
+                    }
+                    .foregroundStyle(Color(red: 1.0, green: 0.42, blue: 0.42))
                 }
                 .buttonStyle(.glass)
                 .controlSize(.small)
+                .help("Reddet (N / Esc · Global: ⌥⌫)")
 
                 Button {
                     onDecision(.ask, false)
                 } label: {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    HStack(spacing: 3) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 10, weight: .semibold))
+                        keyHint("T")
+                    }
                 }
                 .buttonStyle(.glass)
                 .controlSize(.small)
-                .help("Onayı terminalde sor")
+                .help("Onayı terminalde sor (T · Global: ⌥⇧T)")
 
                 Spacer(minLength: 2)
 
                 Button {
                     onDecision(.allow, true)
                 } label: {
-                    Label("Oturum", systemImage: "checkmark.shield")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Oturum")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        keyHint("S")
+                    }
                 }
                 .buttonStyle(.glass)
                 .controlSize(.small)
-                .help("Bu oturumda '\(request.toolName)' aracına her zaman izin ver")
+                .help("Bu oturumda '\(request.toolName)' aracına her zaman izin ver (S · Global: ⌥⇧↵)")
 
                 Button {
                     onDecision(.allow, false)
                 } label: {
-                    Label("İzin Ver", systemImage: "checkmark")
-                        .font(.system(size: 10.5, weight: .bold))
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("İzin Ver")
+                            .font(.system(size: 10.5, weight: .bold))
+                        keyHint("↵")
+                    }
                 }
                 .buttonStyle(.glassProminent)
                 .tint(.green)
                 .controlSize(.small)
+                .help("İzin Ver (Y / ↵ · Global: ⌥↵)")
             }
         }
+    }
+
+    private func keyHint(_ key: String) -> some View {
+        Text(key)
+            .font(.system(size: 8.5, weight: .bold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.68))
+            .padding(.horizontal, 3.5)
+            .padding(.vertical, 0.5)
+            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
     }
 }

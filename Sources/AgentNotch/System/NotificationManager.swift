@@ -53,6 +53,11 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func handle(event: AgentAlertEvent, preferences: AppPreferences) {
+        // Silence banners and audio alerts during Presentation / Privacy Mode
+        if preferences.privacyModeEnabled {
+            return
+        }
+
         // If user opted into background-only alerts, skip turn completion & question alerts when client app is already focused
         let isBackgroundFilterable: Bool
         switch event.kind {

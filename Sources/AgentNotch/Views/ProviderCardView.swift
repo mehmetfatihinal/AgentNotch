@@ -5,6 +5,7 @@ struct ProviderCardView: View {
     let state: ProviderState
     var burnRate: BurnRateEstimate? = nil
     var showSparkline: Bool = true
+    var privacyMode: Bool = false
     var dotTheme: ThinkingDotTheme = .orange
     var dotSpeed: Double = 1.0
     var dotScale: Double = 1.0
@@ -46,11 +47,9 @@ struct ProviderCardView: View {
         HStack(spacing: 8) {
             ZStack {
                 Circle()
-                    .fill(accent.opacity(0.18))
+                    .fill(state.kind == .gemini ? Color.white.opacity(0.10) : accent.opacity(0.18))
                     .frame(width: 26, height: 26)
-                Image(systemName: state.kind.symbolName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(accent)
+                AgentBrandIconView(kind: state.kind, size: state.kind == .gemini ? 15 : 13.5)
             }
 
             VStack(alignment: .leading, spacing: 1) {
@@ -67,7 +66,7 @@ struct ProviderCardView: View {
                 }
 
                 if let account = state.accountLabel, !account.isEmpty {
-                    Text(account)
+                    Text(privacyMode ? "••••••" : account)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -251,6 +250,15 @@ struct ProviderCardView: View {
     }
 
     private func activityText(_ activity: LiveActivity) -> String {
+        if privacyMode {
+            switch activity.phase {
+            case .waitingApproval: return "Onay bekliyor"
+            case .askingQuestion: return "Soru soruyor"
+            case .thinking, .usingTool: return "Çalışıyor..."
+            case .completed: return "Tamamlandı"
+            case .idle: return "Hazır"
+            }
+        }
         var parts = [activity.label]
         if let ctx = activity.contextUsedPercent {
             parts.append("Bağlam \(TurkishFormatters.formatPercent(ctx))")

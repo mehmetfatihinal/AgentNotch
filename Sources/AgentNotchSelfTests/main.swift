@@ -817,11 +817,69 @@ func runAllTests() throws {
         try assertEqual(stopQEvent?.kind, .questionAsked(question: "Devam edelim mi?", questionCount: 1))
         print("PASS: Agent askingQuestion phase, session priority & question alerts")
     }
+
+    // 22. GitStatusInspector porcelain v2 parsing (normal branch + detached HEAD)
+    do {
+        let porcelain = """
+        # branch.oid 1234567890abcdef
+        # branch.head feat/notch-analytics
+        1 .M N... 100644 100644 100644 abc def Sources/App.swift
+        1 A. N... 100644 100644 100644 abc def Sources/New.swift
+        ? untracked.txt
+        """
+        let st = GitStatusInspector.parsePorcelainV2(porcelain)
+        try assertEqual(st?.branch, "feat/notch-analytics")
+        try assertEqual(st?.changedFiles, 3)
+
+        let detached = """
+        # branch.oid 9abcdef012345678
+        # branch.head (detached)
+        """
+        let stDetached = GitStatusInspector.parsePorcelainV2(detached)
+        try assertEqual(stDetached?.branch, "@9abcdef")
+        try assertEqual(stDetached?.changedFiles, 0)
+        print("PASS: GitStatusInspector porcelain v2 parsing")
+    }
+
+    // 23. UsageAnalyticsScanner 7-day bucketing, top models & cost estimates
+    do {
+        let now = Date(timeIntervalSince1970: 1_797_480_000)
+        let records = [
+            AnalyticsTokenRecord(timestamp: now.addingTimeInterval(-3600), agent: .gemini, model: "gemini-3-pro", inputTokens: 100_000, outputTokens: 20_000, cachedTokens: 50_000),
+            AnalyticsTokenRecord(timestamp: now.addingTimeInterval(-2 * 86400), agent: .claude, model: "claude-opus-5-5", inputTokens: 50_000, outputTokens: 10_000, cachedTokens: 0),
+            AnalyticsTokenRecord(timestamp: now.addingTimeInterval(-10 * 86400), agent: .codex, model: "gpt-5.3-codex", inputTokens: 999_999, outputTokens: 0) // older than 7 days -> excluded
+        ]
+        let summary = UsageAnalyticsScanner.aggregate(records: records, scannedFilesCount: 3, now: now)
+        try assertEqual(summary.days.count, 7)
+        try assertEqual(summary.todayTokens, 120_000)
+        try assertEqual(summary.weekTokens, 180_000)
+        try assertEqual(summary.topModels.count, 2)
+        try assertEqual(summary.topModels[0].model, "gemini-3-pro")
+        try assertEqual(summary.topModels[0].tokens, 120_000)
+        try assertTrue(summary.estimatedWeekCostUSD > 1.0, "Blended weekly cost estimate should be > $1")
+        print("PASS: UsageAnalyticsScanner 7-day aggregation & cost estimation")
+    }
+
+    // 24. Privacy mode & question notification preference compatibility
+    do {
+        let legacy = #"{"hoverToExpand":true,"refreshIntervalSeconds":60,"showMenuBarIcon":true,"claudeKeychainEnabled":false}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppPreferences.self, from: legacy)
+        try assertEqual(decoded.privacyModeEnabled, false)
+        try assertEqual(decoded.notifyAgentQuestions, true)
+
+        var updated = decoded
+        updated.privacyModeEnabled = true
+        updated.notifyAgentQuestions = false
+        let rt = try JSONDecoder().decode(AppPreferences.self, from: try JSONEncoder().encode(updated))
+        try assertEqual(rt.privacyModeEnabled, true)
+        try assertEqual(rt.notifyAgentQuestions, false)
+        print("PASS: Privacy mode & question notification preferences compatibility")
+    }
 }
 
 do {
     try runAllTests()
-    print("ALL 21 TESTS PASSED")
+    print("ALL 24 TESTS PASSED")
 } catch {
     fputs("TEST FAILED: \(error)\n", stderr)
     exit(1)

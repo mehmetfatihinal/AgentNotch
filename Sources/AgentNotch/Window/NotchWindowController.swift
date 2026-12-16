@@ -127,7 +127,10 @@ final class NotchWindowController {
     }
 
     func showCompletionPeek(agent: AgentKind, tokens: Int?, durationSeconds: Int?) {
-        guard !uiState.isExpanded, !hasCompactBanner, coordinator.preferences.showCompletionPeek else { return }
+        guard !uiState.isExpanded,
+              !hasCompactBanner,
+              !coordinator.preferences.privacyModeEnabled,
+              coordinator.preferences.showCompletionPeek else { return }
         peekDismissTask?.cancel()
         uiState.activePeek = CompletionPeekInfo(
             agent: agent,
@@ -288,9 +291,56 @@ final class NotchWindowController {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
+            let mods = event.modifierFlags.intersection([.command, .control, .option])
             let shouldConsume = MainActor.assumeIsolated {
-                if keyCode == 53, self?.uiState.isExpanded == true { // ESC
-                    self?.collapse(force: true)
+                guard let self, mods.isEmpty else { return false }
+
+                // Never hijack typing inside Settings inputs
+                if self.uiState.isSettingsOpen {
+                    if keyCode == 53 { // ESC
+                        self.collapse(force: true)
+                        return true
+                    }
+                    return false
+                }
+
+                // Single-key approval actions when approval banner is active & panel is focused
+                if let approval = self.coordinator.pendingApprovals.first {
+                    switch keyCode {
+                    case 36, 76, 16: // Return, KP Enter, Y
+                        self.coordinator.resolveApproval(approval, decision: .allow, allowForSession: false)
+                        return true
+                    case 1: // S (Allow for session)
+                        self.coordinator.resolveApproval(approval, decision: .allow, allowForSession: true)
+                        return true
+                    case 17: // T (Ask in terminal)
+                        self.coordinator.resolveApproval(approval, decision: .ask, allowForSession: false)
+                        return true
+                    case 45, 53: // N, ESC (Deny)
+                        self.coordinator.resolveApproval(approval, decision: .deny, allowForSession: false)
+                        return true
+                    default:
+                        break
+                    }
+                }
+
+                // Single-key question reply / dismiss
+                if let prompt = self.coordinator.activeQuestion {
+                    if keyCode == 36 || keyCode == 76 { // Return -> jump to terminal
+                        self.onFocusClientApp?(prompt.agent)
+                        if !prompt.isBlocking {
+                            self.coordinator.dismissActiveQuestion()
+                        }
+                        return true
+                    }
+                    if keyCode == 53 && !self.uiState.isExpanded { // ESC -> dismiss compact question card
+                        self.coordinator.dismissActiveQuestion()
+                        return true
+                    }
+                }
+
+                if keyCode == 53, self.uiState.isExpanded { // ESC
+                    self.collapse(force: true)
                     return true
                 }
                 return false

@@ -110,6 +110,17 @@ public struct TokenSummary: Codable, Sendable, Equatable {
     }
 }
 
+/// Lightweight Git repository status attached to an active session directory.
+public struct SessionGitStatus: Codable, Sendable, Equatable {
+    public let branch: String
+    public let changedFiles: Int
+
+    public init(branch: String, changedFiles: Int) {
+        self.branch = branch
+        self.changedFiles = max(0, changedFiles)
+    }
+}
+
 /// Live turn lifecycle phase reported by CLI hooks.
 public enum ActivityPhase: String, Codable, Sendable, Equatable {
     case idle
@@ -605,6 +616,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
     // Extra Modules & Notch Tool Approvals
     public var showBurnRateSparkline: Bool
     public var showDevServersTab: Bool
+    public var privacyModeEnabled: Bool
     public var notchApprovalEnabled: Bool
     public var approvalWatchCommands: Bool
     public var approvalWatchFileEdits: Bool
@@ -645,6 +657,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         checkmarkDurationSeconds: Int = 30,
         showBurnRateSparkline: Bool = true,
         showDevServersTab: Bool = true,
+        privacyModeEnabled: Bool = false,
         notchApprovalEnabled: Bool = true,
         approvalWatchCommands: Bool = true,
         approvalWatchFileEdits: Bool = false,
@@ -684,6 +697,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         self.checkmarkDurationSeconds = max(5, min(60, checkmarkDurationSeconds))
         self.showBurnRateSparkline = showBurnRateSparkline
         self.showDevServersTab = showDevServersTab
+        self.privacyModeEnabled = privacyModeEnabled
         self.notchApprovalEnabled = notchApprovalEnabled
         self.approvalWatchCommands = approvalWatchCommands
         self.approvalWatchFileEdits = approvalWatchFileEdits
@@ -717,7 +731,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         case thinkingDotTheme, thinkingDotSpeed, thinkingDotScale
         case hoverOpenDelayMs, hoverCloseDelayMs, animationStyle
         case peekDurationSeconds, peekShowTokens, peekShowDuration, checkmarkDurationSeconds
-        case showBurnRateSparkline, showDevServersTab
+        case showBurnRateSparkline, showDevServersTab, privacyModeEnabled
         case notchApprovalEnabled, approvalWatchCommands, approvalWatchFileEdits, approvalWatchSubagentsAndBrowser
     }
 
@@ -759,6 +773,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
             checkmarkDurationSeconds: try c.decodeIfPresent(Int.self, forKey: .checkmarkDurationSeconds) ?? 30,
             showBurnRateSparkline: try c.decodeIfPresent(Bool.self, forKey: .showBurnRateSparkline) ?? true,
             showDevServersTab: try c.decodeIfPresent(Bool.self, forKey: .showDevServersTab) ?? true,
+            privacyModeEnabled: try c.decodeIfPresent(Bool.self, forKey: .privacyModeEnabled) ?? false,
             notchApprovalEnabled: try c.decodeIfPresent(Bool.self, forKey: .notchApprovalEnabled) ?? true,
             approvalWatchCommands: try c.decodeIfPresent(Bool.self, forKey: .approvalWatchCommands) ?? true,
             approvalWatchFileEdits: try c.decodeIfPresent(Bool.self, forKey: .approvalWatchFileEdits) ?? false,

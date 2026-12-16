@@ -159,19 +159,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.onAgentStartedThinking = { [weak notificationManager] kind in
             notificationManager?.rememberActiveClientApp(for: kind)
         }
+        let syncBannerHotkeys: @MainActor () -> Void = { [weak coordinator, weak hotkeyManager] in
+            guard let coordinator, let hotkeyManager else { return }
+            if !coordinator.pendingApprovals.isEmpty {
+                hotkeyManager.setBannerHotkeys(mode: .approval)
+            } else if coordinator.activeQuestion != nil {
+                hotkeyManager.setBannerHotkeys(mode: .question)
+            } else {
+                hotkeyManager.setBannerHotkeys(mode: .none)
+            }
+        }
+
+        hotkeyManager.onBannerAction = { [weak coordinator, weak notificationManager] action in
+            guard let coordinator else { return }
+            switch action {
+            case .allowOnce:
+                if let req = coordinator.pendingApprovals.first {
+                    coordinator.resolveApproval(req, decision: .allow, allowForSession: false)
+                }
+            case .allowForSession:
+                if let req = coordinator.pendingApprovals.first {
+                    coordinator.resolveApproval(req, decision: .allow, allowForSession: true)
+                }
+            case .deny:
+                if let req = coordinator.pendingApprovals.first {
+                    coordinator.resolveApproval(req, decision: .deny, allowForSession: false)
+                }
+            case .askInTerminal:
+                if let req = coordinator.pendingApprovals.first {
+                    coordinator.resolveApproval(req, decision: .ask, allowForSession: false)
+                }
+            case .replyQuestion:
+                if let prompt = coordinator.activeQuestion {
+                    notificationManager?.focusClientApp(for: prompt.agent)
+                    if !prompt.isBlocking {
+                        coordinator.dismissActiveQuestion()
+                    }
+                }
+            }
+        }
+
         coordinator.onApprovalRequested = { [weak notificationManager, weak coordinator, weak windowController] _ in
-            if let prefs = coordinator?.preferences, prefs.completionSound != .none {
+            if let prefs = coordinator?.preferences, !prefs.privacyModeEnabled, prefs.completionSound != .none {
                 notificationManager?.playSound(.pop, volume: prefs.soundVolume)
             }
             windowController?.syncForBannerChange()
+            syncBannerHotkeys()
         }
         coordinator.onPendingApprovalsChanged = { [weak windowController, weak menuBarController] in
             windowController?.syncForBannerChange()
             menuBarController?.syncVisibilityAndTitle()
+            syncBannerHotkeys()
         }
         coordinator.onActiveQuestionChanged = { [weak windowController, weak menuBarController] in
             windowController?.syncForBannerChange()
             menuBarController?.syncVisibilityAndTitle()
+            syncBannerHotkeys()
         }
         coordinator.onAlertEvent = { [weak notificationManager, weak coordinator, weak windowController] event in
             guard let coordinator else { return }

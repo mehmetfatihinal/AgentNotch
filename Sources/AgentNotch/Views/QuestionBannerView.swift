@@ -4,6 +4,7 @@ import SwiftUI
 struct QuestionBannerView: View {
     let prompt: AgentQuestionPrompt
     let compact: Bool
+    var privacyMode: Bool = false
     let onReply: () -> Void
     let onDismiss: () -> Void
 
@@ -14,9 +15,10 @@ struct QuestionBannerView: View {
             headerRow
 
             if let question = prompt.question, !question.isEmpty {
-                Text(question)
+                let shownQuestion = privacyMode ? "Soru içeriği gizlendi (Gizlilik Modu)" : question
+                Text(shownQuestion)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(privacyMode ? .white.opacity(0.60) : .white.opacity(0.94))
                     .lineLimit(2)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -29,7 +31,7 @@ struct QuestionBannerView: View {
                     )
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onReply)
-                    .help(question)
+                    .help(shownQuestion)
             }
 
             footerRow
@@ -69,7 +71,7 @@ struct QuestionBannerView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
 
-            if let proj = prompt.projectName, !proj.isEmpty, proj != "~" {
+            if !privacyMode, let proj = prompt.projectName, !proj.isEmpty, proj != "~" {
                 Text(proj)
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Self.accentPurple)
@@ -111,12 +113,23 @@ struct QuestionBannerView: View {
             Spacer(minLength: 4)
 
             Button(action: onReply) {
-                Label("Yanıtla", systemImage: "arrow.up.forward.app")
-                    .font(.system(size: 10.5, weight: .bold))
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("Yanıtla")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("↵")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 3.5)
+                        .padding(.vertical, 0.5)
+                        .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                }
             }
             .buttonStyle(.glassProminent)
             .tint(Self.accentPurple)
             .controlSize(.small)
+            .help("Terminale dön ve yanıtla (↵ · Global: ⌥↵)")
         }
     }
 }

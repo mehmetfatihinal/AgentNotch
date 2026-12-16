@@ -4,11 +4,18 @@ import SwiftUI
 
 struct SessionsSectionView: View {
     let sessions: [AgentSessionInfo]
+    var gitStatuses: [String: SessionGitStatus] = [:]
+    var privacyMode: Bool = false
     var dotTheme: ThinkingDotTheme = .orange
     var dotSpeed: Double = 1.0
     var dotScale: Double = 1.0
     var isVisible: Bool = true
     let onFocusClientApp: (AgentKind) -> Void
+    var onFetchDiffStat: ((String) async -> String?)? = nil
+
+    @State private var expandedDiffSessionID: String? = nil
+    @State private var diffStatCache: [String: String] = [:]
+    @State private var loadingDiffSessionID: String? = nil
 
     private var runningCount: Int {
         sessions.filter { $0.isRunning }.count
@@ -65,7 +72,7 @@ struct SessionsSectionView: View {
         VStack(spacing: 0) {
             let shown = Array(sessions.prefix(5))
             ForEach(Array(shown.enumerated()), id: \.element.id) { idx, session in
-                sessionRow(session, now: now)
+                sessionRow(session, index: idx + 1, now: now)
                 if idx < shown.count - 1 {
                     Divider()
                         .overlay(Color.white.opacity(0.08))
@@ -77,82 +84,155 @@ struct SessionsSectionView: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 15))
     }
 
-    private func sessionRow(_ session: AgentSessionInfo, now: Date) -> some View {
+    private func sessionRow(_ session: AgentSessionInfo, index: Int, now: Date) -> some View {
         let accent = session.agent.accentColor
+        let gitStatus = session.cwd.flatMap { gitStatuses[$0] }
+        let isDiffOpen = (expandedDiffSessionID == session.id)
 
-        return HStack(spacing: 8) {
-            statusIndicator(for: session, accent: accent)
-                .frame(width: 24, alignment: .center)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                statusIndicator(for: session, accent: accent)
+                    .frame(width: 24, alignment: .center)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(session.projectName)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Text(session.agent.shortName)
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(accent.opacity(0.16), in: Capsule(style: .continuous))
-
-                    if let model = session.model, !model.isEmpty {
-                        Text(compactModelName(model))
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(privacyMode ? "Oturum #\(index)" : session.projectName)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Text(session.agent.shortName)
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(accent.opacity(0.16), in: Capsule(style: .continuous))
+
+                        if let gitStatus {
+                            gitBadge(status: gitStatus, session: session, isOpen: isDiffOpen)
+                        } else if !privacyMode, let model = session.model, !model.isEmpty {
+                            Text(compactModelName(model))
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
+
+                    Text(subtitleText(for: session, now: now))
+                        .font(.system(size: 9.5, weight: session.isRunning ? .medium : .regular))
+                        .foregroundStyle(subtitleColor(for: session, accent: accent))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
 
-                Text(subtitleText(for: session, now: now))
-                    .font(.system(size: 9.5, weight: session.isRunning ? .medium : .regular))
-                    .foregroundStyle(subtitleColor(for: session, accent: accent))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+
+                if session.phase == .askingQuestion {
+                    Text("Soru")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 0.56, green: 0.52, blue: 1.0).opacity(0.18), in: Capsule(style: .continuous))
+                } else if session.isRunning, let started = session.turnStartedAt {
+                    Text(formatElapsed(from: started, now: now))
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(session.phase == .waitingApproval ? .orange : accent)
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            (session.phase == .waitingApproval ? Color.orange : accent).opacity(0.15),
+                            in: Capsule(style: .continuous)
+                        )
+                } else if !privacyMode, let cwd = session.cwd, !cwd.isEmpty {
+                    Button {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
+                    } label: {
+                        Image(systemName: "folder")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Finder'da göster: \(cwd)")
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onFocusClientApp(session.agent)
             }
 
-            Spacer(minLength: 4)
-
-            if session.phase == .askingQuestion {
-                Text("Soru")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color(red: 0.56, green: 0.52, blue: 1.0))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(red: 0.56, green: 0.52, blue: 1.0).opacity(0.18), in: Capsule(style: .continuous))
-            } else if session.isRunning, let started = session.turnStartedAt {
-                Text(formatElapsed(from: started, now: now))
-                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(session.phase == .waitingApproval ? .orange : accent)
-                    .monospacedDigit()
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        (session.phase == .waitingApproval ? Color.orange : accent).opacity(0.15),
-                        in: Capsule(style: .continuous)
-                    )
-            } else if let cwd = session.cwd, !cwd.isEmpty {
-                Button {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
-                } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 20)
+            if isDiffOpen && !privacyMode {
+                Group {
+                    if loadingDiffSessionID == session.id {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("git diff --stat okunuyor...")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let stat = diffStatCache[session.id] {
+                        Text(stat)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .lineLimit(7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Finder'da göster: \(cwd)")
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.36), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.leading, 32)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onFocusClientApp(session.agent)
+    }
+
+    private func gitBadge(status: SessionGitStatus, session: AgentSessionInfo, isOpen: Bool) -> some View {
+        let isDirty = status.changedFiles > 0
+        let tint: Color = isDirty ? .orange : .green
+        return Button {
+            guard !privacyMode, let cwd = session.cwd else { return }
+            if isOpen {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    expandedDiffSessionID = nil
+                }
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                expandedDiffSessionID = session.id
+            }
+            loadingDiffSessionID = session.id
+            Task {
+                let text = await onFetchDiffStat?(cwd)
+                diffStatCache[session.id] = text ?? "Değişiklik bulunamadı"
+                if loadingDiffSessionID == session.id {
+                    loadingDiffSessionID = nil
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text(privacyMode ? "git" : status.branch)
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                if isDirty {
+                    Text("±\(status.changedFiles)")
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1)
+            .background(tint.opacity(isOpen ? 0.28 : 0.15), in: Capsule(style: .continuous))
         }
+        .buttonStyle(.plain)
+        .help(privacyMode ? "Git durumu" : "git diff --stat önizlemesi (\(status.branch))")
     }
 
     @ViewBuilder
@@ -193,7 +273,7 @@ struct SessionsSectionView: View {
             }
             return "Onay bekliyor"
         case .askingQuestion:
-            if let q = session.questionText, !q.isEmpty {
+            if !privacyMode, let q = session.questionText, !q.isEmpty {
                 return "Soru soruyor · \(q)"
             }
             return "Soru soruyor"

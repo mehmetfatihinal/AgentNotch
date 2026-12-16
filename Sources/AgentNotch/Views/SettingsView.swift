@@ -259,6 +259,9 @@ struct SettingsView: View {
                 Toggle("Menü çubuğu simgesi", isOn: $coordinator.preferences.showMenuBarIcon)
                     .font(.system(size: 11.5))
 
+                Toggle("Gizlilik / Sunum modu (ekran paylaşımı)", isOn: $coordinator.preferences.privacyModeEnabled)
+                    .font(.system(size: 11.5))
+
                 intSliderRow(
                     title: "Hover açılma gecikmesi",
                     valueText: "\(coordinator.preferences.hoverOpenDelayMs) ms",
@@ -307,7 +310,7 @@ struct SettingsView: View {
                         .font(.system(size: 11))
                 }
 
-                Text("AgentNotch kapalıysa veya 90 sn yanıt verilmezse terminal normal akışına devam eder.")
+                Text("AgentNotch kapalıysa veya 90 sn yanıt verilmezse terminal normal akışına devam eder. Klavye: Y/↵ İzin · S Oturum · T Terminal · N Reddet (Global: ⌥↵ / ⌥⇧↵ / ⌥⌫).")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
             }
@@ -491,10 +494,8 @@ struct SettingsView: View {
                         }
                     )) {
                         HStack(spacing: 6) {
-                            Image(systemName: kind.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(kind.accentColor)
-                                .frame(width: 14)
+                            AgentBrandIconView(kind: kind, size: 13)
+                                .frame(width: 15, height: 15)
                             Text(kind.displayName)
                                 .font(.system(size: 11.5))
                         }

@@ -48,23 +48,25 @@
 - **Agent Question Banner (`ask_question` / `AskUserQuestion` / Trailing `?`):** Immediately stops showing the "working" dots when an agent asks a question, pops an actionable **"\<Agent\> soru soruyor"** Liquid Glass banner with the question preview and a one-click **Yanıtla** jump-to-terminal button, and fires a macOS notification + chime so you never sit waiting while the agent waits for you.
 - **Zero-Gap Token Peek Tongue:** Slides smoothly out from underneath the notch when a turn completes, showing per-turn token burn (`🔥`) and elapsed duration (`⏱`) parsed from CLI transcripts.
 
-### Interactive Notch Tool Approval (`PreToolUse`)
+### Interactive Notch Tool Approval (`PreToolUse`) & Keyboard Shortcuts
 - Intercepts configured CLI tool calls directly from `PreToolUse` hooks over a local `0600` owner-only Unix domain socket (`~/.cache/agentnotch/approval.sock`).
-- Pops an actionable approval banner directly below the notch with command/path preview and 4 one-click actions:
-  - **Allow** (`İzin Ver`) — approve this invocation
-  - **Session** (`Oturum`) — auto-approve this tool for the current session
-  - **Terminal** (`ask`) — hand the prompt back to your terminal
-  - **Deny** (`Reddet`) — block execution with a clear reason
+- Pops an actionable approval banner directly below the notch with command/path preview and 4 one-click actions — **plus instant keyboard shortcuts** (works focused or globally from any app with zero Accessibility permissions):
+  - **Allow** (`İzin Ver`) — `Y` / `↵` (global: `⌥↵`)
+  - **Session** (`Oturum`) — `S` (global: `⌥⇧↵`) — auto-approve this tool for the current session
+  - **Terminal** (`ask`) — `T` (global: `⌥⇧T`) — hand the prompt back to your terminal
+  - **Deny** (`Reddet`) — `N` / `Esc` (global: `⌥⌫`) — block execution with a clear reason
 - **Configurable Tool Categories:** Shell commands (`run_command` / `Bash`) enabled by default; optionally watch file edits (`write_file`, `edit_file`, `Write`, `Edit`, `MultiEdit`, `delete_file`) and subagent/browser calls. Toggle approval on/off in one click from the HUD header shield button.
 - **Strict Fail-Open Safety:** If AgentNotch is closed, disabled, or unanswered for 90 seconds, the bridge fails open (`{}` / `passthrough`) so no terminal ever hangs.
 
-### Multi-Session Tracker
+### Multi-Session Tracker & Live Git Badges
 - Tracks multiple simultaneous terminal sessions (e.g. parallel `agy` or `claude` terminals) via an `fcntl.flock`-synchronized registry (`~/.cache/agentnotch/sessions.json`).
-- Displays each session's project folder, agent/model badge, live active tool, ticking stopwatch, and last-turn token/duration stats — with quick click-to-focus terminal and Finder reveal.
+- Displays each session's project folder, agent/model badge, **live Git branch & dirty file count (`±N`)** with clickable inline `git diff --stat` preview, active tool, ticking stopwatch, and last-turn token/duration stats — with quick click-to-focus terminal and Finder reveal.
 - Shows an active session count badge beside the 3-dot animation in the left notch ear when multiple terminals run concurrently.
 
-### Productivity Extras
-- **Smart Anti-Spam Alerts & Sounds:** Threshold crossing alerts (warning/critical), quota reset notifications, turn completion chimes with volume & minimum duration filters, and notification click-to-focus terminal.
+### 7-Day Usage & Cost Analytics, Privacy Mode & Productivity Extras
+- **Usage & Cost Analytics Tab (`İstatistik`):** Scans local Antigravity, Claude Code, and Codex transcripts to render a 7-day token bar chart, today/weekly totals, top models breakdown, and local blended cost estimates.
+- **Presentation / Privacy Mode (One-Click):** Toggle via the HUD header eye button, Menu Bar context menu, or Settings to mask emails, command previews, question text, project/branch names, and silence alerts during screen sharing.
+- **Smart Anti-Spam Alerts & Sounds:** Threshold crossing alerts (warning/critical), quota reset notifications, turn completion & question chimes (`↵` / `⌥↵` quick reply jump) with volume & minimum duration filters.
 - **Local Dev Servers Tab:** Scans listening local development ports (`DevServerScanner`) with one-click browser open and process termination.
 - **Global Hotkey & Launch at Login:** Toggle the HUD from any app (`⌥⇧A`, `⌥⇧N`, or `⌃⌥A`) via Carbon hotkeys and launch automatically with `SMAppService`.
 
@@ -80,13 +82,27 @@
 
 ## Installation
 
-### Build & Run from Source
+### Option 1: One-Line Installer (Recommended)
+Downloads the latest signed `.dmg` from [GitHub Releases](https://github.com/mehmetfatihinal/AgentNotch/releases/latest), installs `/Applications/AgentNotch.app`, sets up non-destructive CLI hooks, and launches the app:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mehmetfatihinal/AgentNotch/main/scripts/install.sh | bash
+```
+
+### Option 2: Direct `.dmg` Download or Homebrew Cask
+- Download **`AgentNotch-v1.0.0.dmg`** from [GitHub Releases](https://github.com/mehmetfatihinal/AgentNotch/releases) and drag `AgentNotch.app` into `Applications`.
+- Or install using the included Homebrew Cask formula ([`Casks/agentnotch.rb`](Casks/agentnotch.rb)):
+  ```bash
+  brew install --cask ./Casks/agentnotch.rb
+  ```
+
+### Option 3: Build & Run from Source
 
 ```bash
 git clone https://github.com/mehmetfatihinal/AgentNotch.git
 cd AgentNotch
 
-# 1. Run the 21-test verification suite (no Xcode required)
+# 1. Run the 24-test verification suite (no Xcode required)
 swift run AgentNotchSelfTests
 
 # 2. Build and ad-hoc sign the .app bundle (also generates AppIcon.icns)
@@ -132,22 +148,26 @@ flowchart LR
 ```text
 AgentNotch/
 ├── Package.swift
+├── Casks/
+│   └── agentnotch.rb                # Homebrew Cask formula
 ├── scripts/
 │   ├── build-app.sh                 # Release build, Info.plist, iconutil & codesign
+│   ├── release.sh                   # Creates compressed AgentNotch-vX.Y.Z.dmg + SHA-256
+│   ├── install.sh                   # One-line macOS installer from GitHub Releases
 │   └── generate-icon.swift          # Programmatic 1024x1024 Liquid Glass AppIcon renderer
 ├── Sources/
 │   ├── AgentNotchCore/
-│   │   ├── Models/                  # AgentUsage, AppPreferences, sessions & approval models
+│   │   ├── Models/                  # AgentUsage, AppPreferences, sessions, git & approval models
 │   │   ├── Providers/               # GeminiProvider, ClaudeProvider, CodexProvider, UsageCoordinator
-│   │   ├── Storage/                 # HookBridgeManager, ApprovalServer, KeychainStore, QuotaHistoryStore
-│   │   └── Utilities/               # NotchGeometry, AlertEvaluator, DevServerScanner, TurkishFormatters
+│   │   ├── Storage/                 # HookBridgeManager, ApprovalServer, UsageAnalyticsScanner, KeychainStore, QuotaHistoryStore
+│   │   └── Utilities/               # NotchGeometry, GitStatusInspector, AlertEvaluator, DevServerScanner, TurkishFormatters
 │   ├── AgentNotch/
 │   │   ├── AgentNotchMain.swift     # Entry point, CLI flags & AppDelegate lifecycle
-│   │   ├── Views/                   # NotchRootView, ApprovalBannerView, QuestionBannerView, SessionsSectionView, SettingsView, etc.
+│   │   ├── Views/                   # NotchRootView, ApprovalBannerView, QuestionBannerView, AnalyticsView, SessionsSectionView, SettingsView, etc.
 │   │   ├── Window/                  # NotchPanel, NotchWindowController, MenuBarController
 │   │   ├── System/                  # GlobalHotkeyManager, NotificationManager, LaunchAtLoginManager
-│   │   └── Theme/                   # AgentTheme & NotchShellShape
-│   └── AgentNotchSelfTests/         # Standalone 20-test executable runner (CLT-compatible)
+│   │   └── Theme/                   # AgentTheme, AntigravityLogoView & NotchShellShape
+│   └── AgentNotchSelfTests/         # Standalone 24-test executable runner (CLT-compatible)
 └── Tests/
     └── AgentNotchTests/             # XCTest suite (Xcode-compatible)
 ```
@@ -171,19 +191,14 @@ AgentNotch/
 - **Liquid Glass Çentik Arayüzü:** Kapalıyken MacBook çentiğiyle birebir siyah bütünleşen kulaklar; üzerine gelindiğinde veya `⌥⇧A` kısayoluyla 120fps yay animasyonuyla saydam Liquid Glass panele açılır.
 - **Çoklu Ajan Kota Takibi:** **Antigravity / Gemini** (canlı `agy usage --json` 5 saatlik & haftalık kotalar), **Claude Code** (resmi `statusLine` + hook köprüsü) ve **OpenAI Codex** kotalarını anlık izler.
 - **Canlı Düşünme, Soru Uyarısı & Token Dili (Peek):** Ajan düşünürken sol kulakta 3 nokta animasyonu, soru sorduğunda (`ask_question` / `AskUserQuestion` veya metin içi soru) çalışma animasyonunu bırakıp mor `?` simgesi + çentik altında **"Antigravity soru soruyor"** kartı + **Yanıtla** kısayolu + sesli bildirim gösterir; cevap bittiğinde yeşil tik ve `🔥 token · ⏱ süre` dili açılır.
-- **Notch İzin Onayı (`PreToolUse`):** Ajanın çalıştırmak istediği terminal komutlarını (ve isteğe bağlı dosya düzenleme / tarayıcı araçlarını) terminale geçmeden doğrudan çentikten **İzin Ver**, **Oturum**, **Terminal** veya **Reddet** düğmeleriyle yönetir. Uygulama kapalıysa veya 90 sn içinde yanıt verilmezse *fail-open* çalışır, terminal asla takılmaz.
-- **Çoklu Oturum Takibi:** Aynı anda birden fazla terminalde çalışan ajan oturumlarını proje adı, aktif araç, canlı kronometre ve son tur token bilgisiyle listeler; birden fazla oturum aktifken sol kulakta sayı rozeti gösterir.
-- **Ayarlar Stüdyosu & Ek Modüller:** Cam koyuluğu, köşe yuvarlaklıkları, kenar parıltısı, hover gecikmeleri, bildirim eşikleri ve sesleri canlı özelleştirilebilir; ayrıca kota tüketim hızı grafiği (Sparkline) ve yerel Dev Sunucuları sekmesi içerir.
+- **Notch İzin Onayı (`PreToolUse`) & Klavye Kısayolları:** Ajanın çalıştırmak istediği terminal komutlarını (ve isteğe bağlı dosya düzenleme / tarayıcı araçlarını) doğrudan çentikten fare veya tek tuşla (**`Y`/`↵`** İzin Ver, **`S`** Oturum, **`T`** Terminal, **`N`/`Esc`** Reddet; global `⌥↵` / `⌥⇧↵` / `⌥⌫`) yönetir. Uygulama kapalıysa veya 90 sn içinde yanıt verilmezse *fail-open* çalışır.
+- **Çoklu Oturum & Canlı Git Rozeti:** Eşzamanlı terminalleri proje adı, aktif **Git dalı + değişen dosya sayısı (`±N`)** + tıklanabilir `git diff --stat` önizlemesi, canlı kronometre ve son tur token bilgisiyle listeler.
+- **7 Günlük İstatistikler, Gizlilik Modu & Ayarlar Stüdyosu:** Yerel loglardan 7 günlük token sütun grafiği + tahmini maliyet sekmesi, ekran paylaşımı için tek tık **Gizlilik / Sunum Modu**, cam koyuluğu/köşe/parıltı ayarları, kota tüketim grafiği ve yerel Dev Sunucuları sekmesi içerir.
 
 ### Hızlı Kurulum
 ```bash
-git clone https://github.com/mehmetfatihinal/AgentNotch.git
-cd AgentNotch
-swift run AgentNotchSelfTests
-./scripts/build-app.sh
-./build/AgentNotch.app/Contents/MacOS/AgentNotch --install-bridges
-rm -rf /Applications/AgentNotch.app && ditto build/AgentNotch.app /Applications/AgentNotch.app
-open /Applications/AgentNotch.app
+# Tek satırda indir, kur ve başlat
+curl -fsSL https://raw.githubusercontent.com/mehmetfatihinal/AgentNotch/main/scripts/install.sh | bash
 ```
 
 ---

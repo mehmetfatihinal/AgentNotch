@@ -12,6 +12,7 @@ struct CompletionPeekInfo: Equatable {
 
 enum HUDMainSection: String, CaseIterable, Identifiable {
     case quotas
+    case analytics
     case servers
 
     var id: String { rawValue }
@@ -19,6 +20,7 @@ enum HUDMainSection: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .quotas: return "Kotalar"
+        case .analytics: return "İstatistik"
         case .servers: return "Sunucular"
         }
     }
@@ -69,6 +71,9 @@ struct NotchRootView: View {
         let prefs = coordinator.preferences
         if uiState.isSettingsOpen {
             return 580
+        }
+        if uiState.mainSection == .analytics {
+            return 456
         }
         if uiState.mainSection == .servers && prefs.showDevServersTab {
             return 380
@@ -185,6 +190,7 @@ struct NotchRootView: View {
                         request: approval,
                         queueCount: coordinator.pendingApprovals.count,
                         compact: true,
+                        privacyMode: prefs.privacyModeEnabled,
                         onDecision: { decision, allowForSession in
                             coordinator.resolveApproval(approval, decision: decision, allowForSession: allowForSession)
                         }
@@ -201,6 +207,7 @@ struct NotchRootView: View {
                     QuestionBannerView(
                         prompt: prompt,
                         compact: true,
+                        privacyMode: prefs.privacyModeEnabled,
                         onReply: {
                             onFocusClientApp(prompt.agent)
                             if !prompt.isBlocking {
@@ -416,6 +423,8 @@ struct NotchRootView: View {
                         onClose: onToggleSettings,
                         onTestNotification: onTestNotification
                     )
+                } else if uiState.mainSection == .analytics {
+                    AnalyticsView(coordinator: coordinator, privacyMode: prefs.privacyModeEnabled)
                 } else if uiState.mainSection == .servers && prefs.showDevServersTab {
                     DevServersView(coordinator: coordinator)
                 } else {
@@ -424,6 +433,7 @@ struct NotchRootView: View {
                             request: pending,
                             queueCount: coordinator.pendingApprovals.count,
                             compact: false,
+                            privacyMode: prefs.privacyModeEnabled,
                             onDecision: { decision, allowForSession in
                                 coordinator.resolveApproval(pending, decision: decision, allowForSession: allowForSession)
                             }
@@ -433,6 +443,7 @@ struct NotchRootView: View {
                         QuestionBannerView(
                             prompt: prompt,
                             compact: false,
+                            privacyMode: prefs.privacyModeEnabled,
                             onReply: {
                                 onFocusClientApp(prompt.agent)
                                 if !prompt.isBlocking {
@@ -457,48 +468,73 @@ struct NotchRootView: View {
     }
 
     private var hudHeader: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: prefs.privacyModeEnabled ? "eye.slash.fill" : "sparkles")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(prefs.privacyModeEnabled ? .purple : .primary)
                 Text("AgentNotch")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                if let updated = coordinator.lastUpdated {
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                if !prefs.privacyModeEnabled, let updated = coordinator.lastUpdated {
                     Text("· \(TurkishFormatters.formatRelativeUpdate(from: updated))")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 5) {
+            GlassEffectContainer(spacing: 4) {
+                HStack(spacing: 4) {
                     if !uiState.isSettingsOpen {
+                        Button {
+                            coordinator.preferences.privacyModeEnabled.toggle()
+                        } label: {
+                            Image(systemName: prefs.privacyModeEnabled ? "eye.slash.fill" : "eye")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(prefs.privacyModeEnabled ? .purple : .secondary)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.glass)
+                        .help(prefs.privacyModeEnabled ? "Gizlilik / Sunum Modu: Açık" : "Gizlilik / Sunum Modu: Kapalı")
+
                         Button {
                             coordinator.preferences.notchApprovalEnabled.toggle()
                         } label: {
                             Image(systemName: prefs.notchApprovalEnabled ? "checkmark.shield.fill" : "shield.slash")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(prefs.notchApprovalEnabled ? .orange : .secondary)
-                                .frame(width: 24, height: 22)
+                                .frame(width: 22, height: 22)
                         }
                         .buttonStyle(.glass)
-                        .help(prefs.notchApprovalEnabled ? "Notch İzin Onayı: Açık (Kapatmak için tıklayın)" : "Notch İzin Onayı: Kapalı (Açmak için tıklayın)")
+                        .help(prefs.notchApprovalEnabled ? "Notch İzin Onayı: Açık" : "Notch İzin Onayı: Kapalı")
+
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                uiState.mainSection = (uiState.mainSection == .analytics) ? .quotas : .analytics
+                            }
+                        } label: {
+                            Image(systemName: uiState.mainSection == .analytics ? "gauge.with.dots.needle.67percent" : "chart.bar.xaxis")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(uiState.mainSection == .analytics ? .blue : .primary)
+                                .frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(.glass)
+                        .help(uiState.mainSection == .analytics ? "Kotalara Dön" : "7 Günlük Kullanım & Maliyet")
                     }
 
                     if prefs.showDevServersTab && !uiState.isSettingsOpen {
                         Button {
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                uiState.mainSection = (uiState.mainSection == .quotas) ? .servers : .quotas
+                                uiState.mainSection = (uiState.mainSection == .servers) ? .quotas : .servers
                             }
                         } label: {
                             Image(systemName: uiState.mainSection == .servers ? "gauge.with.dots.needle.67percent" : "network")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(uiState.mainSection == .servers ? .green : .primary)
-                                .frame(width: 24, height: 22)
+                                .frame(width: 22, height: 22)
                         }
                         .buttonStyle(.glass)
                         .help(uiState.mainSection == .servers ? "Kotalara Dön" : "Yerel Dev Sunucuları")
@@ -506,7 +542,9 @@ struct NotchRootView: View {
 
                     Button {
                         Task {
-                            if uiState.mainSection == .servers && prefs.showDevServersTab {
+                            if uiState.mainSection == .analytics {
+                                await coordinator.refreshAnalytics()
+                            } else if uiState.mainSection == .servers && prefs.showDevServersTab {
                                 await coordinator.refreshDevServers()
                             } else {
                                 await coordinator.refreshAll()
@@ -514,7 +552,7 @@ struct NotchRootView: View {
                         }
                     } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .rotationEffect(.degrees(coordinator.isRefreshing ? 360 : 0))
                             .animation(
                                 coordinator.isRefreshing
@@ -522,24 +560,24 @@ struct NotchRootView: View {
                                     : .default,
                                 value: coordinator.isRefreshing
                             )
-                            .frame(width: 24, height: 22)
+                            .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.glass)
                     .help("Şimdi Yenile")
 
                     Button(action: onTogglePin) {
                         Image(systemName: uiState.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(uiState.isPinned ? .orange : .primary)
-                            .frame(width: 24, height: 22)
+                            .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.glass)
                     .help(uiState.isPinned ? "Sabitlemeyi Kaldır" : "Açık Tut (Sabitle)")
 
                     Button(action: onToggleSettings) {
                         Image(systemName: uiState.isSettingsOpen ? "xmark" : "gearshape")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: 24, height: 22)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .frame(width: 22, height: 22)
                     }
                     .buttonStyle(.glass)
                     .help("Ayarlar")
@@ -592,6 +630,7 @@ struct NotchRootView: View {
                             state: state,
                             burnRate: coordinator.burnRates[state.kind],
                             showSparkline: prefs.showBurnRateSparkline,
+                            privacyMode: prefs.privacyModeEnabled,
                             dotTheme: prefs.thinkingDotTheme,
                             dotSpeed: prefs.thinkingDotSpeed,
                             dotScale: prefs.thinkingDotScale,
@@ -612,11 +651,16 @@ struct NotchRootView: View {
                     if !coordinator.sessions.isEmpty {
                         SessionsSectionView(
                             sessions: coordinator.sessions,
+                            gitStatuses: coordinator.sessionGitStatuses,
+                            privacyMode: prefs.privacyModeEnabled,
                             dotTheme: prefs.thinkingDotTheme,
                             dotSpeed: prefs.thinkingDotSpeed,
                             dotScale: prefs.thinkingDotScale,
                             isVisible: uiState.isExpanded,
-                            onFocusClientApp: onFocusClientApp
+                            onFocusClientApp: onFocusClientApp,
+                            onFetchDiffStat: { cwd in
+                                await coordinator.fetchSessionDiffStat(cwd: cwd)
+                            }
                         )
                     }
                 }
